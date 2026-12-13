@@ -288,9 +288,11 @@ Gaps in `.github/workflows/publish.yml` as of 0.9.1:
       drop the step: publishing through OIDC (trusted publishing) needs npm
       ≥ 11.5.1, and the npm bundled with Node 24 may be older.
 - [ ] Add `.npmrc` with `ignore-scripts=true`. Only esbuild (three copies)
-      and fsevents have install scripts; confirm `npm run build`, `npm test`
-      and `npm run playground` still work. If esbuild needs its script,
-      allow just that one (`npm rebuild esbuild`).
+      and fsevents have install scripts. Verified 2026-12-13: after
+      `npm ci --ignore-scripts`, typecheck, the full test suite and
+      `npm run build` all pass. Still to check: `npm run playground`. If
+      esbuild ever needs its script, allow just that one
+      (`npm rebuild esbuild`).
 - [ ] Optional: print `npm pack --dry-run` in CI so an unexpected file or a
       sudden jump in `dist` size shows up in review.
 
@@ -328,6 +330,66 @@ already fetches full history).
 
 ---
 
+## Production readiness (assessed 2026-12-13)
+
+> Provenance: "is it solid enough for a professional app?" review. Verdict:
+> the code is (832 tests, ~2.2 lines of test per line of source, 99–100%
+> line coverage per file, strict typecheck clean, zero runtime deps,
+> 13.5 KB min+gzip), but it is unproven in production. Besides the parity
+> gaps and S7 above, two gaps stand between it and a first production
+> release. Suggested rollout once they close: Planner first, let it run a
+> few weeks, then vms-frontend.
+
+### R1. Test React 19 in CI
+
+The peer range claims `react >=18.0.0`, but CI only runs React 18.3. A run
+against React 19.3.1 (2026-12-13) passed 828 of 829 tests; the one failure
+was a real bug — `notFound()` on a route's first load rendered a blank page
+instead of the fallback — fixed the same day (see DEV.md, "`notFound()` is
+scoped to the path it was raised on"). The suite and `tsc --noEmit` against
+`@types/react` 19 were both clean after the fix.
+
+- [ ] Upgrade `@testing-library/react` 15 → 16 (15 is React-18-only; 16
+      supports 18 and 19 and takes `@testing-library/dom` as a peer — add it
+      as a devDependency).
+- [ ] Add a `react: ["18", "19"]` matrix to the `test` job. After `npm ci`:
+      `npm install --no-save react@$V react-dom@$V @types/react@$V
+      @types/react-dom@$V`, then typecheck and test. This is the recipe the
+      2026-12-13 run used; it needed nothing else.
+- [ ] Until this lands, the first-load test in `RouterView.test.tsx` cannot
+      catch its own regression — the bug only reproduces on React 19.
+
+### R2. Real-browser tests for the workspace containers
+
+jsdom has no layout, scrolling or scroll-snap, so the touch- and
+scroll-driven parts are only tested against mocks: swipe settle and the
+scroll→URL `replace` sync, `focus({ preventScroll })` inside the swipe
+deck, scroll restoration, and the tabs adapter's `window.open` +
+BroadcastChannel traffic. Branch coverage is lowest exactly there
+(StackContainer 71%, TabsContainer 80%, SwipeContainer 84%).
+
+- [ ] Add a small Playwright suite that drives the playground
+      (`npm run playground`, port 5199, started via Playwright's
+      `webServer`). The playground picks its adapter from
+      `localStorage["playground:adapter"]` at load, so each test can seed it
+      before navigating. Chromium is enough; mobile emulation for swipe.
+- [ ] Smoke flows, one test each:
+  - Swipe (touch emulation): swipe between workspaces → settles on a page,
+    the URL is *replaced* (history length unchanged), `current` follows,
+    and the lifecycle log shows `view_exited` before `view_entered`;
+    settling on the root page reports `current: null`.
+  - Tabs: `open()` spawns a tab at the workspace URL; a root→workspace
+    channel message arrives in that tab and the reply comes back; the
+    launching tab's URL never changes.
+  - Back/forward: browser back and forward across routes and a workspace
+    open/close; a `usePrompt` refusal on back keeps the page and re-pushes
+    the entry; a guard runs on popstate.
+  - Stack: open → focus → close returns to the origin route.
+- [ ] Run it in CI after the unit tests, read-only permissions, with
+      `--trace off` (turn traces on only to debug a failure).
+
+---
+
 ## Suggested order
 
 0. chbus peer range (0) — small; do it before the first chbus-using app
@@ -344,4 +406,6 @@ already fetches full history).
 
 Security items are order-independent of the above. S1–S6 have shipped; only
 S7 (release pipeline) is left, and it must land before any production
-release — see its re-rating note.
+release — see its re-rating note. R1 (React 19 in CI) and R2 (browser tests)
+belong in the same pre-production batch; R1 is small and should go first,
+since the peer range already promises React 19.
