@@ -36,6 +36,16 @@ Usage inventory that drove this list (vms-frontend, RR v7):
 
 ## Parity gaps (adoption blockers first)
 
+### 0. Widen the `@mikrostack/chbus` peer range
+
+Not an RR parity gap, but it blocks adoption in any app that already uses
+chbus. The peer range is `^0.4.0`, which for 0.x means 0.4.x only; chbus is
+at 0.6.1 (buffered channels landed in 0.6.0). An app on chbus 0.5 or later
+gets an npm ERESOLVE on install. Run the suite against 0.6, widen the range
+(e.g. `>=0.4.0 <0.7.0`), and fix README's stale "Requires `^0.3.1`". The
+app should then pass its own bus to `AppProvider`, so workspace traffic and
+app traffic share one bus and one logger.
+
 ### 1. `useBlocker` — blocker state machine for custom dialogs
 
 The one hard blocker. `usePrompt` is native-`confirm()` only. vms-frontend's
@@ -223,17 +233,105 @@ gating, not security**. `time-limited` runs on the client clock,
 flippable from devtools. Real resources (streams, APIs) must be authorized
 server-side per request. This now says so in README's auth section (S3).
 
-### S7. CI tightening
+### S7. Release pipeline — must land before production
 
-Publish workflow is well-gated (push-to-main only, after tests, OIDC; fork
-PRs read-only). Optional: pin actions by SHA instead of tag, drop the
-unpinned `npm install -g npm@latest`, scope `contents: write` to the publish
-job only.
+> Re-rated 2026-12-13 from optional hygiene to a **production blocker**.
+
+Why it matters now: the point of replacing React Router with a hand-rolled,
+near-zero-dependency router is to take popular, heavily targeted packages out
+of the app's supply chain. The runtime side already does that — no
+`dependencies`; the peers are React and `@mikrostack/chbus`, which itself has
+none. But the trust doesn't disappear, it moves to *this repo's release
+pipeline*, and that is where npm packages get compromised in practice: stolen
+maintainer credentials and malicious code in build tooling. Today
+`publish.yml` runs `npm ci` over 372 dev packages (vite, vitest, esbuild,
+tsup — exactly the popular targets) in the same job that can publish
+`@mikrostack/router`. A compromised dev package could publish a poisoned
+release, or inject code into `dist` through the bundler, and the app would
+trust it because it's ours.
+
+Gaps in `.github/workflows/publish.yml` as of 0.9.1:
+
+- `permissions` (`id-token: write`, `contents: write`) are declared at the
+  workflow level, so the `test` job gets them too — and it runs on
+  `pull_request` from same-repo branches (only fork PRs are downgraded to
+  read-only).
+- The publish job runs `npm ci`, including every dev package's install
+  script, while holding `id-token: write` — i.e. with publish rights.
+- `npm install -g npm@latest` fetches whatever is newest, inside the
+  publish job.
+- Actions are referenced by movable tags (`actions/checkout@v4`,
+  `actions/setup-node@v4`, `softprops/action-gh-release@v2`). Tags can be
+  repointed; the 2025 tj-actions/changed-files compromise worked that way.
+
+**In the repo:**
+
+- [ ] Move `permissions` to job level. Top level `contents: read` only; each
+      job adds just what it needs.
+- [ ] Split the publish job so no third-party package code runs where
+      publishing is possible:
+  - `build` (needs `test`; `contents: read`, no `id-token`):
+    `npm ci --ignore-scripts`, version check, `npm run build`, `npm pack`,
+    upload the tarball as an artifact. The artifact doubles as a record of
+    exactly what was published.
+  - `publish` (needs `build`; `id-token: write`; `environment: release`):
+    setup-node, pinned npm, download the artifact, `npm publish <tarball>`.
+    No checkout, no `npm ci`. Confirm the provenance attestation still
+    attaches when publishing a tarball.
+  - `release` (needs `publish`; `contents: write`, no `id-token`): push the
+    `vX.Y.Z` tag and create the GitHub release.
+- [ ] Pin every action to a full commit SHA with the version as a comment
+      (`uses: actions/checkout@<sha> # v4.x.y`). Add
+      `.github/dependabot.yml` for the `github-actions` ecosystem so the
+      pins get bump PRs instead of rotting.
+- [ ] Replace `npm install -g npm@latest` with an exact version. Don't just
+      drop the step: publishing through OIDC (trusted publishing) needs npm
+      ≥ 11.5.1, and the npm bundled with Node 24 may be older.
+- [ ] Add `.npmrc` with `ignore-scripts=true`. Only esbuild (three copies)
+      and fsevents have install scripts; confirm `npm run build`, `npm test`
+      and `npm run playground` still work. If esbuild needs its script,
+      allow just that one (`npm rebuild esbuild`).
+- [ ] Optional: print `npm pack --dry-run` in CI so an unexpected file or a
+      sudden jump in `dist` size shows up in review.
+
+**On GitHub / npmjs.com (manual, account settings):**
+
+- [ ] GitHub → Settings → Environments: create `release`, deployment
+      branches limited to `main`, optionally yourself as required reviewer —
+      every publish then waits for one approval tap.
+- [ ] npmjs.com → `@mikrostack/router` → Settings → Trusted publisher: set
+      the environment name to `release`, so only the gated job can publish.
+      Today any job in `publish.yml` that holds `id-token` could.
+- [ ] npmjs.com → Publishing access: "Require two-factor authentication and
+      disallow tokens". Trusted publishing keeps working; a token stolen
+      from a dev machine (the Shai-Hulud worm pattern) can't publish.
+- [ ] Revoke any old automation or granular access tokens on the account.
+
+**Same for `@mikrostack/chbus`** (its own repo — it ships to the app next
+to the router, so it is part of the same chain). Its `publish.yml` has the
+same gaps (workflow-level permissions, `npm@latest`, tag-referenced actions,
+`npm ci` + tests + publish in one job), and it publishes on any pushed
+`v*.*.*` tag *from any branch*. Apply the steps above, plus verify the
+tagged commit is on `main` before publishing
+(`git merge-base --is-ancestor "$GITHUB_SHA" origin/main`; the checkout
+already fetches full history).
+
+**In the consuming apps** (vms-frontend, Planner):
+
+- [ ] `ignore-scripts=true` in the app's `.npmrc`.
+- [ ] A waiting period before installing brand-new versions, if the package
+      manager supports one (e.g. pnpm's `minimumReleaseAge`) — most
+      malicious releases are caught and pulled within days.
+- [ ] `npm audit signatures` in the app's CI: checks registry signatures and
+      provenance attestations of installed packages; `@mikrostack/*` should
+      show verified attestations from these workflows.
 
 ---
 
 ## Suggested order
 
+0. chbus peer range (0) — small; do it before the first chbus-using app
+   installs the router.
 1. `useBlocker` (1) — unblocks vms-frontend parity; sits on top of the
    popstate prompt handling that shipped with P2.
 2. Named slots (A) — dissolves the walls section's worst contortion *during*
@@ -245,4 +343,5 @@ job only.
    sections adopt; none block anything.
 
 Security items are order-independent of the above. S1–S6 have shipped; only
-S7 (CI pinning) is left, and it is hygiene rather than correctness.
+S7 (release pipeline) is left, and it must land before any production
+release — see its re-rating note.
