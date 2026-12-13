@@ -210,6 +210,16 @@ Module ownership:
   `{}` — and a route that then threw took the view down with it. Regression
   test: "keeps the previous route's params while the next route is still
   loading".
+- **`notFound()` is scoped to the path it was raised on.** `RouterView`
+  holds `notFoundPath` and shows the fallback only while it equals the
+  rendered `path`. The reset that clears it after navigating away is a
+  functional updater that keeps a value raised for the current path. It has
+  to be: on a route's first render, the reset effect and the boundary's
+  `componentDidCatch → setNotFoundPath` commit together, and React 18 and 19
+  apply them in opposite orders. An unconditional `setNotFoundPath(null)`
+  blanked the first-load 404 under React 19 (fixed 2026-12-13). Dropping the
+  reset is no fix either — a route that once called `notFound()` would never
+  render at that path again. Both are pinned in `RouterView.test.tsx`.
 - **`HistoryStack` is entries + a cursor, not a push/pop stack** — the
   browser's back and forward move a cursor, and a stack can only be walked one
   way (roadmap P3). `entries[index]` is the path showing now, so `push`

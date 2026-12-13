@@ -77,9 +77,15 @@ export function RouterView({
 
   const prevPathRef = useRef<string>(path);
 
-  // Reset notFound state when path changes
+  // Clear a notFound() raised on a path we have since left. On a route's
+  // first render this effect commits together with the boundary's
+  // componentDidCatch → setNotFoundPath(path), and React 18 and 19 apply the
+  // two updates in different orders — an unconditional reset lost the 404
+  // under React 19. The updater keeps a value raised for the current path,
+  // so either order converges; rendering only on `=== path` (below) keeps a
+  // stale value from showing the fallback for one commit after navigating.
   useEffect(() => {
-    setNotFoundPath(null);
+    setNotFoundPath((current) => (current === path ? current : null));
   }, [path]);
 
   // Scroll management
@@ -150,10 +156,10 @@ export function RouterView({
   }
 
   // Fallback when nothing matches OR notFound() was called from a route component
-  if (chain.length === 0 || notFoundPath !== null) {
+  if (chain.length === 0 || notFoundPath === path) {
     return (
       <div ref={containerRef} tabIndex={-1} style={{ outline: "none" }}>
-        {renderFallback(fallback, notFoundPath ?? path)}
+        {renderFallback(fallback, path)}
       </div>
     );
   }

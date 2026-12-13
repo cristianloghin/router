@@ -214,6 +214,72 @@ describe("RouterView: notFound() sentinel", () => {
     expect(screen.getByText("404:/missing")).toBeInTheDocument();
     store.destroy();
   });
+
+  // The cases below pin the reset that clears a notFound() once its path is
+  // left. The first-load case above is the one React 19 broke: there the
+  // reset effect and componentDidCatch commit together and React 19 applies
+  // them in the opposite order to 18. CI runs React 18, so that test only
+  // guards the regression once a React 19 job exists (ROADMAP R1).
+
+  function renderWithStore(map: Parameters<typeof defineRoutes>[0], at: string) {
+    window.history.replaceState(null, "", at);
+    const store = new RouterStore({});
+    const registry = new RouteRegistry(defineRoutes(map));
+    render(
+      <RouterStoreContext.Provider value={store}>
+        <RouteRegistryContext.Provider value={registry}>
+          <RouterView fallback={NotFoundRoute} />
+        </RouteRegistryContext.Provider>
+      </RouterStoreContext.Provider>,
+    );
+    return store;
+  }
+
+  it("renders the fallback when navigating to a route that calls notFound()", async () => {
+    const Missing = () => { notFound(); };
+    const store = renderWithStore(
+      { "/": { component: () => <div>home</div> }, "/missing": { component: Missing as never } },
+      "/",
+    );
+    expect(screen.getByText("home")).toBeInTheDocument();
+    act(() => { store.navigate("/missing"); });
+    expect(await screen.findByText("404:/missing")).toBeInTheDocument();
+    store.destroy();
+  });
+
+  it("clears the fallback when navigating from a notFound() route to a real one", async () => {
+    const Missing = () => { notFound(); };
+    const store = renderWithStore(
+      { "/": { component: () => <div>home</div> }, "/missing": { component: Missing as never } },
+      "/missing",
+    );
+    expect(screen.getByText("404:/missing")).toBeInTheDocument();
+    act(() => { store.navigate("/"); });
+    expect(await screen.findByText("home")).toBeInTheDocument();
+    expect(screen.queryByText(/^404:/)).not.toBeInTheDocument();
+    store.destroy();
+  });
+
+  it("re-renders a route that called notFound() once it is left and revisited", async () => {
+    // e.g. /users/42 before user 42 exists, then again after it is created.
+    let exists = false;
+    const User = () => {
+      if (!exists) notFound();
+      return <div>user</div>;
+    };
+    const store = renderWithStore(
+      { "/": { component: () => <div>home</div> }, "/user": { component: User } },
+      "/user",
+    );
+    expect(screen.getByText("404:/user")).toBeInTheDocument();
+    act(() => { store.navigate("/"); });
+    expect(await screen.findByText("home")).toBeInTheDocument();
+    exists = true;
+    act(() => { store.navigate("/user"); });
+    expect(await screen.findByText("user")).toBeInTheDocument();
+    expect(screen.queryByText(/^404:/)).not.toBeInTheDocument();
+    store.destroy();
+  });
 });
 
 // ─── Scroll restoration ───────────────────────────────────────────────────────
