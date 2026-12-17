@@ -1,7 +1,8 @@
 # Declarative navigation — design proposal
 
-> **Status: proposed.** Direction agreed 2026-12-16; API names and the open
-> questions at the end are not settled, and nothing is built. Per house rules
+> **Status: proposed.** Direction agreed 2026-12-16; typing spiked
+> 2026-12-17 (open questions 1 and 8 answered). API names and the remaining
+> open questions are not settled, and nothing is built. Per house rules
 > the design is agreed before code: resolve the open questions, then build in
 > the phases below. As each part ships, move its invariants into DEV.md and
 > delete it here.
@@ -85,22 +86,33 @@ const backLink = useBackLink({ fallback: "/walls" });
 `QueryParamDescriptor` shape `useQueryState` already has:
 
 ```tsx
+const searchQuery = defineQuery({ q: { type: "string" }, page: { type: "number", default: 1 } });
+
+function Search({ query }: RouteProps<"/search", typeof searchQuery>) {  // { q?: string; page: number }
+
 defineRoutes({
-  "/search": {
-    component: Search,
-    query: { q: { type: "string" }, page: { type: "number", default: 1 } },
-  },
+  "/search": { component: Search, query: searchQuery },  // component and schema checked against each other
 });
 
 <Link to="/search" search={{ q: "router" }}>…</Link>   // checked against the schema
-function Search({ query }: RouteProps<"/search">) {   // { q?: string; page: number }
 ```
+
+`RouteProps<Path, Query>` takes the path string and the schema's type, not a
+lookup in `Register`: params come from the path alone, and a component typed
+through `Register` would read the map it is part of, which is circular (see
+"Typing spike" below). Inline components need neither: they are typed from
+their key.
 
 - **No string overload.** Typed links and targets are the only way in. A
   query string in `to` is replaced by `search`.
-- **Link values.** `link(to, { params, search, replace, state })` builds a
-  typed, inert target value. Exits (piece 3), `otherwise` (piece 2) and the
-  escape hatch (below) take link values, never strings.
+- **Targets, never free strings.** A target is a route key (`"/walls"`, only
+  for routes without params) or `{ to, params, search, replace, state }`.
+  Inside `defineRoutes` — `redirect`, `otherwise`, exits — targets are
+  written as those plain values and checked against the map's own keys.
+  Outside it, `link(to, { params, search, replace, state })` builds the same
+  inert value, checked against `Register`. `link()` cannot be used inside the
+  map: the map would depend on its own registered type, and it collapses to
+  `any` (spike result).
 - **The escape hatch is `go(link)`** — for a command palette or a target only
   known at runtime. It takes a link value, so it is typed, and it is the
   exception rather than the way to navigate. External URLs keep `href`.
@@ -108,11 +120,9 @@ function Search({ query }: RouteProps<"/search">) {   // { q?: string; page: num
   user `onClick` first with `preventDefault()` as opt-out, `toExternal` for
   `href` while navigating with the internal path. `useLink` is that logic
   extracted. `useBackLink` reads `HistoryStack.peekBack()`.
-- **Typing prerequisite:** route components typed from their own definition
-  (`RouteProps<"/search">`, and the `exit` prop in piece 3) need `defineRoutes`
-  to adopt the per-key constraint `defineWorkspaces` already uses
-  (`const TMap extends { [K in keyof TMap]: … }`). DEV.md warns of variance
-  fallout; spike this first (open question 1).
+- **Typing prerequisite:** `defineRoutes` adopts the per-key constraint
+  `defineWorkspaces` already uses (`const TMap extends { [K in keyof TMap]: … }`).
+  Spiked 2026-12-17: it works — see "Typing spike" below.
 
 ### 2. Redirects and access are route data, and they stay checked
 
@@ -127,14 +137,14 @@ const signedIn: Condition = {
 const wallExists = ({ id }: { id: string }): Condition => ({ … });
 
 defineRoutes({
-  "/":          { redirect: link("/walls") },
-  "/walls":     { component: WallsLayout, requires: [signedIn], otherwise: link("/login") },
+  "/":          { redirect: "/walls" },
+  "/walls":     { component: WallsLayout, requires: [signedIn], otherwise: "/login" },
   "/walls/:id": { component: Wall, requires: [wallExists], otherwise: "notFound" },
 });
 ```
 
-- **`redirect`** replaces `<Navigate>` (roadmap item 4, same shape): a link
-  value or `(params) => link`, mutually exclusive with `component`, `replace`
+- **`redirect`** replaces `<Navigate>` (roadmap item 4, same shape): a
+  target or `(params) => target`, mutually exclusive with `component`, `replace`
   semantics, honoured on the initial match through `evaluateInitialRoute()`.
 - **`requires` / `otherwise`** are checked like guards on every way in —
   `navigate`, popstate, the initial match — over the matched chain,
@@ -183,7 +193,7 @@ defineRoutes({
   "/walls/new": {
     component: NewWall,
     exits: {
-      created: (wall) => link("/walls/:id", { params: { id: wall.id }, replace: true }),
+      created: (wall) => ({ to: "/walls/:id", params: { id: wall.id }, replace: true }),
       cancel: "origin",
     },
   },
@@ -319,11 +329,53 @@ proposal is wrong about where navigation comes from. Expect the vms-frontend
 migration to become a redesign of those call sites rather than a port — the
 original 2–3 day estimate assumed a port.
 
+## Typing spike (2026-12-17)
+
+Throwaway files in `src/__spike__/` (deleted), checked with `tsc --noEmit`
+against `@types/react` 18.3 and 19.3. The results were the same on both. The candidate:
+
+```ts
+function defineRoutes<
+  const TMap extends { [K in keyof TMap]: RouteDefFor<K & string, TMap[K], keyof TMap & string> },
+>(map: TMap): TMap
+```
+
+**Works**, each compiles when right and fails with a precise error when wrong:
+
+- Components typed per key: params, and `query` from the route's own schema.
+  Includes `React.lazy` components, inline components, layouts with `index`,
+  and `guard`'s params.
+- `redirect`, exits and (by the same mechanism) `otherwise` typed against the
+  map's own keys: `"/wals"` → *Did you mean '"/walls"'?*. A target missing
+  required params is rejected, and so is a typo inside an exit function's
+  returned object.
+- Keys and literals survive `const` inference, so `Register` sees the exact map.
+- `link()` outside the map, checked against `Register`, including a clear
+  error for an unknown route once its params tuple distributes over the route
+  union (otherwise the message is a misleading *Expected 2 arguments*).
+
+**Constraints the implementation must follow:**
+
+1. **Drop `| LazyExoticComponent<…>` from `component`'s type.** Lazy
+   components are assignable to plain `ComponentType<P>`, and the wrong-param
+   case is still rejected. The union stops inline components from being
+   contextually typed: **today's `defineRoutes` already gives
+   `({ params }) => …` an implicit `any`** (an existing bug, fixed by this).
+2. **Loosen `AppProvider`'s `TRoutes`** the way `TWorkspaces` already is:
+   today's `AppProvider` rejects the precisely typed map (function-parameter
+   contravariance). `defineRoutes` enforces the shape instead.
+3. **No `Register` lookups inside the map.** A `link()` inside `defineRoutes`
+   (TS7022, map collapses to `any`) and `RouteProps<"/search">` resolved
+   through `Register` (TS2456) are both circular. Hence plain targets inside
+   the map, and `RouteProps<Path, typeof schema>` with `defineQuery`.
+
+Not covered, left for phase 3: inferring an exit function's payload type
+from the component's declared `ExitProps`. The spike annotated payloads by hand.
+
 ## Open questions
 
-1. **Route component typing.** Can `defineRoutes` adopt `defineWorkspaces`'
-   per-key constraint without the variance fallout DEV.md records? Exits,
-   `query` and typed component props all depend on it. Spike first.
+1. ~~**Route component typing.**~~ **Answered 2026-12-17 by the spike: yes**,
+   with the three constraints above.
 2. **`useLink` on non-anchors.** Emulate new-tab on middle- and
    modifier-click (`auxclick` → `window.open`), add `role="link"`,
    `tabIndex=0` and Enter handling — or restrict to anchors plus an `as`
@@ -341,11 +393,12 @@ original 2–3 day estimate assumed a port.
 6. **Workspace exit vocabulary.** Pinned 2026-12-17 — see
    [WORKSPACE_WINDOWS.md](WORKSPACE_WINDOWS.md).
 7. **Names.** `useLink`, `useBackLink`, `link`, `go`, `query`, `search`,
-   `requires`, `otherwise`, `exits`, `useDirty`, `confirmLeave`.
-8. **Targets inside the route map.** An exit or `otherwise` in `defineRoutes`
-   refers to keys of the map being defined, before `Register` exists. Type
-   them against the map's own keys inside `defineRoutes`, or resolve them
-   lazily?
+   `requires`, `otherwise`, `exits`, `useDirty`, `confirmLeave`; from the
+   spike, `RouteProps<Path, Query>` (new name, because today's
+   `RouteComponentProps<Params>` takes params, not a path) and `defineQuery`.
+8. ~~**Targets inside the route map.**~~ **Answered 2026-12-17 by the
+   spike:** typed against the map's own keys inside `defineRoutes`. A
+   `Register`-typed `link()` there is circular, so it is not an option.
 9. **Is "only leaving asks" enough?** Check vms-frontend's
    `UnsafeChangesDialog`: if its dirty state can be reported from the route
    whose subtree it protects, no target predicate is needed. If not,
