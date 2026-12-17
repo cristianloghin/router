@@ -178,7 +178,7 @@ function NewWall({ exit }: ExitProps<NewWallExits>) {
   return <form>… <button type="button" onClick={() => exit("cancel")}>Cancel</button></form>;
 }
 
-// Each host decides what those facts mean.
+// The route decides what those facts mean.
 defineRoutes({
   "/walls/new": {
     component: NewWall,
@@ -188,14 +188,16 @@ defineRoutes({
     },
   },
 });
-defineWorkspaces({
-  wallEditor: { component: NewWall, exits: { created: "close", cancel: "close" } },
-});
 ```
 
-- **Reuse is the point.** The same component is a page or a workspace; a
-  hard-coded `navigate()` decides that for it today. This is where the
-  router's route-and-workspace duality pays off.
+- **No URLs in components is the point.** The component never names a
+  destination, so it can't name a wrong one, and moving a route edits the
+  map, not every component that leads there.
+- **Reuse across hosts is a bonus.** A camera view rendered as a section of
+  the camera route and as a live-feed workspace can map "show events"
+  differently in each. Not a creation form, though: editing is part of the
+  app, so it is a route (see [WORKSPACE_WINDOWS.md](WORKSPACE_WINDOWS.md)
+  for what makes a workspace).
 - **Typed both ways.** `defineRoutes`/`defineWorkspaces` check that a host
   maps every exit its component declares, and each exit function's parameter
   is the declared payload. A typo in an exit name is a compile error.
@@ -207,22 +209,23 @@ defineWorkspaces({
 - **Development log** of every exit (route, exit, payload, target) answers
   "where does this go?", the one thing you can no longer read off the
   component.
-- **Workspace exit actions:** at least `"close"` (to the stored origin).
-  Whether a workspace exit may also update params or send the app to a route
-  is open question 6.
+- **Workspace exits are pinned** with the rest of the workspace design in
+  [WORKSPACE_WINDOWS.md](WORKSPACE_WINDOWS.md) (proposed: `close`, `become`,
+  `show`).
 
 ### 4. Unsaved changes are a fact too
 
 ```tsx
 function EditWall() {
-  useDirty(form.isDirty);            // the fact
+  useDirty(form.isDirty, { save: form.submit });   // the fact, and how to keep the work
   …
 }
 
 defineRoutes({ "/walls/:id/edit": { component: EditWall, confirmLeave: UnsavedChanges } });
 // or once for the app: <AppProvider config={{ confirmLeave: UnsavedChanges }}>
 
-function UnsavedChanges({ to, proceed, stay }: ConfirmLeaveProps) { … }  // app-owned UI
+function UnsavedChanges({ to, proceed, stay, save }: ConfirmLeaveProps) { … }  // app-owned UI;
+                                                                          // save only when a reporter offered one
 ```
 
 - **Replaces** `usePrompt`, roadmap item 1 (`useBlocker`) and the cancelling
@@ -239,6 +242,11 @@ function UnsavedChanges({ to, proceed, stay }: ConfirmLeaveProps) { … }  // ap
   edit state is reported from the walls layout, which is what that predicate
   suggests. Whether some app still needs a target predicate is open
   question 9.
+- **A reporter can offer to save** (agreed 2026-12-17):
+  `useDirty(isDirty, { save })`. With `save` provided the dialog gets a third
+  action, so it can offer Save, Discard and Cancel — `save` runs, and the
+  navigation proceeds only if it resolves. Planner's event editor wants
+  exactly this.
 - **Without a declared dialog** the fallback is the native `confirm()`, so
   nothing changes for apps that don't opt in. `beforeunload` stays native —
   browsers allow no custom UI there.
@@ -286,7 +294,8 @@ Old APIs keep working, deprecated, while apps migrate; remove them before
    question 1). Fixes the navigation typing problems on its own.
 2. **Unsaved changes:** `useDirty` + `confirmLeave`. Needed for vms-frontend
    parity anyway (it replaces `useBlocker`).
-3. **Exits:** routes first, then workspaces.
+3. **Exits** on routes. Workspace exits are pinned
+   ([WORKSPACE_WINDOWS.md](WORKSPACE_WINDOWS.md)).
 4. **Conditions:** routes, then workspace auth.
 
 Phases 1 and 2 unblock adoption. Phases 3 and 4 are where the design is most
@@ -329,8 +338,8 @@ original 2–3 day estimate assumed a port.
    making session refresh silent rather than for confirming.
 5. **Guards.** Keep `guard` alongside conditions, or express async entry
    checks as conditions that start `"pending"`?
-6. **Workspace exit vocabulary.** `"close"` only, or also `updateParams` and
-   "close and go to a route"?
+6. **Workspace exit vocabulary.** Pinned 2026-12-17 — see
+   [WORKSPACE_WINDOWS.md](WORKSPACE_WINDOWS.md).
 7. **Names.** `useLink`, `useBackLink`, `link`, `go`, `query`, `search`,
    `requires`, `otherwise`, `exits`, `useDirty`, `confirmLeave`.
 8. **Targets inside the route map.** An exit or `otherwise` in `defineRoutes`
