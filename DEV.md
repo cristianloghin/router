@@ -323,7 +323,10 @@ Module ownership:
 Design agreed before code, per house rules. Delete each entry when it ships;
 move any surviving invariants up into the sections above.
 
-Nothing specced right now.
+Nothing specced right now. Under design, not yet agreed in detail:
+**declarative navigation** — [docs/DECLARATIVE_NAVIGATION.md](docs/DECLARATIVE_NAVIGATION.md)
+(components report facts, the route map decides where they lead). It moves
+here once its open questions are settled.
 
 ## Known quirks / gaps (candidates for future work)
 

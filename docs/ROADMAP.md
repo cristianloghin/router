@@ -27,6 +27,13 @@ and delete the entry — same lifecycle as the original spec docs).
 > optional, plus thunk defaults. Behaviour and invariants are in DEV.md and
 > README.md.
 
+> **Direction change (2026-12-16):** the router stops chasing React Router
+> parity and answers the same needs its own way — components report facts,
+> the route map decides where they lead. See
+> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md) (proposed, not yet
+> agreed in detail). It supersedes item 1 and folds in item 4; the other
+> items fit it as they stand.
+
 Usage inventory that drove this list (vms-frontend, RR v7):
 `useNavigate` ×18, `useParams` ×13, `useOutletContext` ×7, `useLocation` ×5,
 `Outlet` ×5, `Link` ×5, `useSearchParams` ×2, `useMatches`+`handle` ×1,
@@ -47,6 +54,12 @@ app should then pass its own bus to `AppProvider`, so workspace traffic and
 app traffic share one bus and one logger.
 
 ### 1. `useBlocker` — blocker state machine for custom dialogs
+
+> **Superseded (2026-12-16)** by `useDirty` + `confirmLeave`, piece 4 of
+> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md). The need below is
+> unchanged and still blocks adoption; the predicate in the sketch is
+> covered there by "only leaving asks" (open question 9). Kept for the
+> requirements: both consumers, P2's popstate handling and its exemptions.
 
 The one hard blocker. `usePrompt` is native-`confirm()` only. vms-frontend's
 `UnsafeChangesDialog` (unsaved wall edits) needs RR's resumable model: block
@@ -106,6 +119,10 @@ const { mode } = useRouteMeta<{ mode?: WallMode }>() // merged along the matched
 ```
 
 ### 4. Declarative redirects
+
+> **Folded into** piece 2 of
+> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md) (2026-12-16), same
+> shape — `redirect` takes a link value there rather than a string.
 
 No equivalent of `{ path: "/", element: <Navigate replace to="/videowalls" /> }`.
 Workarounds (guard returning a string, navigate-in-effect component) are
@@ -394,14 +411,18 @@ BroadcastChannel traffic. Branch coverage is lowest exactly there
 
 0. chbus peer range (0) — small; do it before the first chbus-using app
    installs the router.
-1. `useBlocker` (1) — unblocks vms-frontend parity; sits on top of the
-   popstate prompt handling that shipped with P2.
+1. Declarative navigation — settle its open questions first (the route
+   typing spike leads), and classify vms-frontend's and Planner's
+   `useNavigate` calls to validate it. Then phase 1 (links, `query`,
+   `redirect` — absorbs item 4) and phase 2 (`useDirty` + `confirmLeave` —
+   replaces item 1, and is what unblocks vms-frontend).
 2. Named slots (A) — dissolves the walls section's worst contortion *during*
    its migration rather than porting the contortion.
-3. Redirects (4) + route meta (3) — small parity wins, do together.
-   Redirects hook into the initial-match evaluation P1 added.
+3. Route meta (3) — small; route data, like the rest of the direction.
 4. Outlet context (2) — small; decide the shape first.
-5. Scoped modules (B), priming (C), view transitions (D) — pay off as more
+5. Declarative navigation phases 3 (exits) and 4 (conditions) — the most
+   novel parts; better after real use of phases 1–2.
+6. Scoped modules (B), priming (C), view transitions (D) — pay off as more
    sections adopt; none block anything.
 
 Security items are order-independent of the above. S1–S6 have shipped; only
