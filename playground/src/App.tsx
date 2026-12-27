@@ -185,7 +185,6 @@ function TopBar() {
 // `:param` segments. Active styling comes from Link's own activeClassName.
 
 function NavMenu() {
-  const { navigate } = useNavigation();
   return (
     <nav className="dev-nav">
       <section>
@@ -195,16 +194,10 @@ function NavMenu() {
         <Link to="/users/:id" params={{ id: "42" }} activeClassName="active">
           Params (/users/:id)
         </Link>
-        {/* Wildcard paths aren't route keys — use the untyped navigate overload */}
-        <a
-          href="/files/docs/readme.md"
-          onClick={(e) => {
-            e.preventDefault();
-            navigate("/files/docs/readme.md");
-          }}
-        >
+        <Link to="/files/*" params={{ "*": "docs/readme.md" }} activeClassName="active">
           Wildcard (/files/*)
-        </a>
+        </Link>
+        <Link to="/cameras" activeClassName="active">Declarative navigation</Link>
       </section>
 
       <section>

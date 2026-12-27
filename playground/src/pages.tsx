@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import {
   Link,
+  go,
+  link,
   notFound,
   useNavigation,
   useParams,
@@ -11,7 +13,6 @@ import {
   useMeta,
   useLocation,
   useWorkspaceActions,
-  navigate as imperativeNavigate,
   type RouteComponentProps,
 } from "@mikrostack/router";
 
@@ -27,11 +28,8 @@ export function Home() {
         workspaces.
       </p>
       <div className="row">
-        <button onClick={() => imperativeNavigate("/users/:id", { params: { id: "42" } })}>
-          Imperative typed <code>navigate("/users/:id", …)</code>
-        </button>
-        <button onClick={() => imperativeNavigate("/users/7")}>
-          Untyped overload <code>navigate("/users/7")</code>
+        <button onClick={() => go(link("/users/:id", { params: { id: "42" } }))}>
+          Escape hatch: <code>go(link("/users/:id", …))</code>
         </button>
       </div>
     </div>
@@ -221,10 +219,10 @@ export function FileExplorer() {
         <code>params["*"]</code> = <code>{params["*"] || "(empty)"}</code>
       </p>
       <div className="row">
-        <button onClick={() => imperativeNavigate("/files/docs/readme.md")}>docs/readme.md</button>
-        <button onClick={() => imperativeNavigate("/files/src/deep/nested/path.ts")}>
+        <Link to="/files/*" params={{ "*": "docs/readme.md" }}>docs/readme.md</Link>
+        <Link to="/files/*" params={{ "*": "src/deep/nested/path.ts" }}>
           src/deep/nested/path.ts
-        </button>
+        </Link>
       </div>
     </div>
   );

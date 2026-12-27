@@ -30,9 +30,10 @@ and delete the entry — same lifecycle as the original spec docs).
 > **Direction change (2026-12-16):** the router stops chasing React Router
 > parity and answers the same needs its own way — components report facts,
 > the route map decides where they lead. See
-> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md) (proposed, not yet
-> agreed in detail). It supersedes item 1 and folds in item 4; the other
-> items fit it as they stand.
+> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md). Phase 1 (links,
+> redirects, typed queries) shipped 2026-12-27, and with it **item 4,
+> declarative redirects**. Phase 2 supersedes item 1; the other items fit the
+> direction as they stand.
 
 Usage inventory that drove this list (vms-frontend, RR v7):
 `useNavigate` ×18, `useParams` ×13, `useOutletContext` ×7, `useLocation` ×5,
@@ -45,7 +46,7 @@ Usage inventory that drove this list (vms-frontend, RR v7):
 
 ### 1. `useBlocker` — blocker state machine for custom dialogs
 
-> **Superseded (2026-12-16)** by `useDirty` + `confirmLeave`, piece 4 of
+> **Superseded (2026-12-16)** by `useDirty` + `confirmLeave`, piece 3 of
 > [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md). The need below is
 > unchanged and still blocks adoption; the predicate in the sketch is
 > covered there by "only leaving asks" (open question 9). Kept for the
@@ -107,31 +108,6 @@ defineRoutes({
 
 const { mode } = useRouteMeta<{ mode?: WallMode }>() // merged along the matched chain, nearest wins
 ```
-
-### 4. Declarative redirects
-
-> **Folded into** piece 2 of
-> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md) (2026-12-16), same
-> shape — `redirect` takes a link value there rather than a string.
-
-No equivalent of `{ path: "/", element: <Navigate replace to="/videowalls" /> }`.
-Workarounds (guard returning a string, navigate-in-effect component) are
-noise for a common need. Proposed:
-
-```tsx
-defineRoutes({
-  "/":           { redirect: "/videowalls" },          // replace by default
-  "/monitoring/:id": { component: X, index: ... },     // unchanged
-})
-```
-
-~10 lines in the registry/matcher; `redirect` and `component` mutually
-exclusive.
-
-Second consumer: Planner needs `/` → `/day`, because the PWA's `start_url` is
-the bare base and every cold launch lands there. P1 has shipped, so the
-initial match is now an evaluated step (`evaluateInitialRoute()`) rather than
-a hole — a `redirect` entry has to be honoured there too, alongside the guard.
 
 ### Explicitly rejected (decisions, kept so they aren't relitigated)
 
@@ -399,17 +375,16 @@ BroadcastChannel traffic. Branch coverage is lowest exactly there
 
 ## Suggested order
 
-1. Declarative navigation — settle its open questions first (the route
-   typing spike leads), and classify vms-frontend's and Planner's
-   `useNavigate` calls to validate it. Then phase 1 (links, `query`,
-   `redirect` — absorbs item 4) and phase 2 (`useDirty` + `confirmLeave` —
-   replaces item 1, and is what unblocks vms-frontend).
+1. Declarative navigation phase 2 (`useDirty` + `confirmLeave`) — replaces
+   item 1 and is what unblocks vms-frontend. Before it, classify
+   vms-frontend's and Planner's `useNavigate` calls: that validates the
+   direction, and answers whether "only leaving asks" is enough.
 2. Named slots (A) — dissolves the walls section's worst contortion *during*
    its migration rather than porting the contortion.
 3. Route meta (3) — small; route data, like the rest of the direction.
 4. Outlet context (2) — small; decide the shape first.
 5. Declarative navigation phases 3 (exits) and 4 (conditions) — the most
-   novel parts; better after real use of phases 1–2.
+   novel parts; better after real use of phases 1 and 2.
 6. Scoped modules (B), priming (C), view transitions (D) — pay off as more
    sections adopt; none block anything.
 

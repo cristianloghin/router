@@ -13,10 +13,12 @@ What's wired up:
 
 - **Routing** — static, `:param`, wildcard, nested (layout + index), lazy with
   loading fallback, per-route error boundary, guard with redirect, `notFound()`
+- **Declarative navigation** (`src/cameras.tsx`) — rows and cards that are
+  links, a Back link, a redirect, a typed `query` prop, `go(link(…))`
 - **Hooks** — `useNavigation`, `useLocation`, `useRoute`, `useParams`,
   `useSearchParams`, `useQueryState`, `useMeta`, `usePrompt`
 - **Typed API** — routes and workspaces are registered via the `Register`
-  interface (see `src/App.tsx`), so `Link`, `navigate`, `useParams`, and
+  interface (see `src/App.tsx`), so `Link`, `useLink`, `useParams`, and
   `open()` are all key/param checked
 - **Workspaces** — `authenticated` (toggle "Logged in" in the top bar),
   `public`, schema-typed params, `maxInstances`, channel messaging (📸 snapshot

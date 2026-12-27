@@ -4,7 +4,7 @@ Internal reference for developing `@mikrostack/router`. User-facing docs live in
 [README.md](README.md). This file records what the code can't: design decisions,
 invariants, known quirks, and workflows. Planned work (parity gaps found during
 the vms-frontend adoption assessment, plus proposed features) is tracked in
-[ROADMAP.md](ROADMAP.md).
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
 > Historical note: the library was originally built against a full written spec
 > (`WORKSPACE_ROUTER_SPEC.md`) and a pre-adoption change plan. Both were fully
@@ -22,12 +22,19 @@ navigation graph with two node types, and **navigation is owned by the
 library**: `open()`, `focus()`, `close()`, and `updateParams()` navigate
 internally — callers never follow up with `navigate()`.
 
+**Navigation is declarative:** components report facts; the route map decides
+where they lead. What the user activates is a link, a URL that moved is a
+`redirect`, a query is a prop. New API should answer a need this way before
+copying another router's shape. The parts still to come are in
+[docs/DECLARATIVE_NAVIGATION.md](docs/DECLARATIVE_NAVIGATION.md).
+
 Module ownership:
 
 | Module | Owns |
 |---|---|
-| `router/RouterContext.ts` (`RouterStore`) | URL state, history stack, popstate, guards/prompt hooks, imperative `navigate()` singleton, app base-path translation (`toInternal`/`toExternal`) |
-| `router/RouteRegistry.ts` | route map validation, parent inference, matching |
+| `router/RouterContext.ts` (`RouterStore`) | URL state, history stack, popstate, redirects, guards/prompt hooks, the `go()`/`navigate()` singleton, app base-path translation (`toInternal`/`toExternal`) |
+| `router/RouteRegistry.ts` | route map validation, parent inference, matching, following `redirect` |
+| `router/links.ts` | everything the user activates: `useLink`, `useBackLink`, `link()`; `Link` is built on it |
 | `components/RouterView.tsx` | route rendering, per-route boundaries, transitions (`startTransition` over mirrored state), loading/error fallback chain |
 | `workspaces/WorkspaceManager.ts` | workspace lifecycle, auth evaluation, **URL construction** (`buildUrl`), origins, channels, persistence |
 | `workspaces/adapters/*` | layout state only — adapters never build or touch URLs (exception: `BrowserTabAdapter` builds its own URL for `window.open`, since it can't defer to the manager's navigate — and so is also the one adapter that applies the app base itself) |
@@ -48,6 +55,9 @@ Module ownership:
   session stack untouched — `canGoBack` reflects the pre-open state.
   Consequence: the origin entry and the replaced entry are identical, so the
   first browser-back after close is a visual no-op. Known, accepted.
+  Origins are bare paths, so when the origin is still the covered route the
+  store appends the query recorded on `HistoryStack.current` — otherwise
+  closing what lay on top would reset the page beneath.
 - **Swipe scroll→URL sync always uses `replace`**, never push (per-swipe pushes
   are history spam). Programmatic `open`/`focus` keep push semantics. Settling
   also never emits `workspace:focused` (`SwipeAdapter.setCurrentIndex`).
@@ -139,8 +149,10 @@ Module ownership:
   `state.searchParams` is read back off the address bar *after* the push
   rather than from the split, because `pushState` applies synchronously and
   the bar is then authoritative whether the query arrived on the target or was
-  already there. `Link` splits too, but only for active-state matching — its
-  `href` and its `store.navigate()` call both keep the query.
+  already there. `back()` is the exception: `history.back()` is asynchronous,
+  so the bar still shows the page being left, and the query comes off the
+  stack entry instead. `Link` splits too, but only for active-state matching —
+  its `href` and its `store.navigate()` call both keep the query.
 - **An ancestor in a matched chain is matched by prefix, not exactly** — the
   chain's leaf matches the whole path, but every layout above it has a shorter
   pattern, so `matchPath` reports no match and hands back empty params. That is
@@ -160,7 +172,9 @@ Module ownership:
   wraps every substituted param in `encodeURIComponent`, and `matchPath`
   `decodeSegment`s every extracted one; `WorkspaceManager.buildUrl` and
   `BrowserTabAdapter.buildUrl` encode template and id, and their two URL
-  parsers (`descriptorFromLocation`, `currentIdFromUrl`) decode. The pairs
+  parsers (`descriptorFromLocation`, `currentIdFromUrl`) decode. `*` is the
+  one param that spans segments: its slashes are structure, and only what lies
+  between them is encoded. The pairs
   must stay paired: encoding alone would leave `useParams()` reporting
   `a%20b`. `decodeSegment` swallows the throw `decodeURIComponent` raises on
   malformed input like `100%` and returns the raw text. Base paths and route
@@ -171,15 +185,63 @@ Module ownership:
   ignore leading whitespace and strip TAB/LF/CR from inside a scheme, so
   `java\nscript:` executes. Note the side effect: an anchor without `href` has
   no `link` role, so tests for it query by text, not by role.
-- **`Link` carries both forms of one path** — the anchor's `href` is external
+- **Links carry both forms of one path** — the `href` is external
   (middle-click, "copy link address" and hover preview read a real URL), the
   `store.navigate()` call on click is internal. Translating once and reusing
   it double-applies the base.
+- **`useLink` returns one set of props for every element** and tells them
+  apart per event, from `currentTarget`. An `<a>` keeps its native behaviour
+  and gains only client-side navigation on a plain click; anything else has
+  new-tab clicks, focus and Enter emulated. Four things are easy to break:
+  React bubbles events out of portals, so a click in a dialog opened from a
+  row reaches the row without happening inside it; nested controls keep their
+  own clicks; dragging to select text ends in a click; and elements that turn Enter into a click themselves (`<a>`,
+  `<button>`) must not also be handled on keydown, or they navigate twice.
+- **`aria-current` and `activeClassName` answer different questions.** The
+  first is "is this the page I am on": params and every query key the link
+  names must match, and a key named as `undefined` must be absent. The second
+  matches the route pattern whatever its params, plus descendants.
+- **`defineRoutes` types each entry from its key, and the direction of the
+  checks matters.** Rules that keep it working, each found by breaking it:
+  - The component's `query` prop is checked against the route's schema *from
+    the component to the schema* (`SchemaFor`). Computing the props from the
+    entry's own `query` makes an inline component's type depend on the map
+    before it is inferred, and TypeScript then infers `{}` — silently, taking
+    every typed link with it. Hence `query: never` in the check, and hence an
+    inline component that reads `query` needs an annotation.
+  - `component` accepts exactly one type with a call signature. Adding
+    `| LazyExoticComponent` (lazy components already fit) leaves inline
+    components without a contextual type.
+  - Nothing inside the map may go through `Register`: the map would depend on
+    its own type and collapse to `any`. So redirect targets are plain values
+    checked against `keyof TMap`, and `link()` is for outside.
+  - `AppProvider` takes a loose map. Function parameters are contravariant, so
+    a constraint there rejects the precise type `defineRoutes` returns.
+
+  `type-tests/` pins all of this against a registered map, starting with
+  "every key survives". When touching these types, check *why* each
+  `@ts-expect-error` line fails too: with a collapsed map they all fail, for
+  the wrong reason.
+- **Redirects are followed first** — in `navigate()`, before the prompt,
+  events and guard, so all three only ever hear of the route that will
+  render; on popstate, after the prompt (the user is leaving either way); and
+  at launch in `evaluateInitialRoute()`, where the target is *adopted* in
+  place, so its guard gets the launch route's treatment. Workspace URLs are
+  exempt, or a `"/*"` redirect would catch them. A redirect is never a parent:
+  it has no outlet, so `/settings` may redirect to `/settings/profile`.
+  Cycles go nowhere, with the hop limit catching functions that name a new
+  path every time.
+- **The `query` prop follows the store only while the store is on the
+  rendered path** (`QueryRoute` in `RouterView`). During a transition the
+  store already holds the next route's query while the previous one is on
+  screen; that one keeps its last own query, held in state rather than a ref
+  because a transition's render can be thrown away. It is a component of its
+  own so that routes without a `query` don't re-render when the query changes.
 - **Every entry into a route consults `routeGuard`** — `navigate()`,
   `handlePopState`, and `evaluateInitialRoute()` for the launch route. The
   third exists because the `RouterStore` constructor finishes *before*
-  AppProvider wires `routeGuard`, so the store cannot guard its own initial
-  state; AppProvider calls it synchronously at the end of its init block,
+  AppProvider wires `routeGuard` and `resolveRedirect`, so the store cannot
+  evaluate its own initial state; AppProvider calls it synchronously at the end of its init block,
   which is still before `RouterView` first renders — that ordering is what
   keeps a guarded route from flashing on screen ungated, so do not move the
   call into an effect. The popstate and navigate arms need no render state:
@@ -222,8 +284,8 @@ Module ownership:
   render at that path again. Both are pinned in `RouterView.test.tsx`.
 - **`HistoryStack` is entries + a cursor, not a push/pop stack** — the
   browser's back and forward move a cursor, and a stack can only be walked one
-  way (roadmap P3). `entries[index]` is the path showing now, so `push`
-  records the *destination*, not where you came from. popstate carries no
+  way (roadmap P3). `entries[index]` is the path and query showing now, so
+  `push` records the *destination*, not where you came from. popstate carries no
   direction, so each entry is stamped with its index under
   `__mksRouterIndex`, merged into (never replacing) the app's `navigate`
   `state`; an entry with no stamp predates the router and reads as index 0.
@@ -232,9 +294,14 @@ Module ownership:
   it closes (spec §4.13) while still stamping a real browser entry. `back()`
   stays optimistic — it sets `path` from `peekBack()` before the browser's
   popstate arrives — and the echoing popstate then reads the same index, so
-  the two agree rather than double-applying.
-- **Every exit from a route consults `onPrompt`** — `navigate()` (`:134`),
-  `back()` (`:248`) and `handlePopState` (`:344`). The popstate arm is the
+  the two agree rather than double-applying. Every `replaceState` must carry
+  the stamp over, `setSearchParams` included: an entry that lost it reads as
+  the start of the session. A reload reseeds the stack at 0 while the browser
+  keeps its older entries, so `moveTo` drops the record when the path it
+  arrives on is not the one recorded there; `peekBackUrl()` then answers
+  "unknown" and `useBackLink` shows its fallback rather than a wrong page.
+- **Every exit from a route consults `onPrompt`** — `navigate()`, `back()` and
+  `handlePopState`. The popstate arm is the
   awkward one: the event fires *after* the URL has moved, so a refusal is
   undone by re-pushing the entry the user tried to leave, rebuilt from
   `state.path` + `state.searchParams` (nothing has mutated them yet). Two
@@ -323,23 +390,25 @@ Module ownership:
 Design agreed before code, per house rules. Delete each entry when it ships;
 move any surviving invariants up into the sections above.
 
-Nothing specced right now. Under design, not yet agreed in detail:
-**declarative navigation** — [docs/DECLARATIVE_NAVIGATION.md](docs/DECLARATIVE_NAVIGATION.md)
-(components report facts, the route map decides where they lead). It moves
-here once its open questions are settled.
+**Declarative navigation, phases 2–4** —
+[docs/DECLARATIVE_NAVIGATION.md](docs/DECLARATIVE_NAVIGATION.md): unsaved
+changes, exits, conditions. Phase 1 (links, redirects, typed queries) has
+shipped; each remaining phase starts by settling its open questions.
+
+`navigate()` and `useNavigation().navigate` are deprecated, to be removed
+before 1.0.
 
 ## Known quirks / gaps (candidates for future work)
 
 - Duplicate route keys can't be detected — object-literal keys overwrite each
   other before `defineRoutes` runs.
-- `defineRoutes`'s `RawRouteMap` constraint means the README's
-  `RouteComponentProps<{ id: string }>` props pattern **does not typecheck**;
-  components read typed params via `useParams("/users/:id")` instead (library
-  tests dodge with `ComponentType<any>`). A per-key generic constraint (like
-  `defineWorkspaces` uses) would fix it but has variance fallout.
-- `ExtractParams` doesn't extract `*`, and `buildPath` doesn't interpolate
-  wildcards — concrete wildcard paths are unreachable through the typed
-  `Link`/`navigate` surface; use the untyped `navigate(to: string)` overload.
+- `Link`'s `activeClassName` ignores params: a link to user 7 is also "active"
+  on user 42. Long-standing behaviour that apps may rely on; `aria-current` is
+  the precise one.
+- `onNavigate` for `back()` reports `from` equal to `to` — the state is
+  updated before the event reads it.
+- A guard that redirects asks an active `usePrompt` twice, once per hop.
+  Phase 2 replaces the prompt mechanism.
 - `open()` requires `title` at the type level even when the template declares
   `defaultTitle`, so `defaultTitle` is effectively dead.
 - `WorkspaceTemplate.defaultTitle`'s callback param isn't contextually inferred
@@ -348,7 +417,9 @@ here once its open questions are settled.
 ## Development
 
 - `npm test` / `npm run test:watch` / `npm run test:coverage` — vitest + jsdom.
-- `npm run typecheck` — src only; the playground has its own tsconfig
+- `npm run typecheck` — `src/` without a `Register` augmentation, then
+  `type-tests/` with one (registering is global to a compilation, so they
+  cannot share). The playground has its own tsconfig
   (`npx tsc -p playground/tsconfig.json`).
 - `npm run playground` — Vite app at `localhost:5199` consuming the library
   straight from `src/` with HMR; exercises the whole API surface in a real

@@ -281,3 +281,10 @@ pre {
 [data-component="swipe-container"] {
   height: 100%;
 }
+
+/* Declarative navigation */
+table { border-collapse: collapse; width: 100%; }
+td { padding: 8px 12px; border-top: 1px solid var(--border); }
+.clickable { cursor: pointer; }
+.clickable:hover { outline: 1px solid var(--border); }
+a[aria-current="page"] { font-weight: 600; }

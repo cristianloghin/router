@@ -52,7 +52,8 @@ export interface LinkElementProps {
  * button — and using one must not also follow the row.
  */
 const CONTROLS =
-  'a[href],button,input,select,textarea,label,summary,[contenteditable],[tabindex]:not([tabindex="-1"])';
+  'a[href],button,input,select,textarea,label,summary,audio[controls],video[controls],' +
+  '[contenteditable],[tabindex]:not([tabindex="-1"])';
 
 function isMeantForNestedControl(e: React.MouseEvent): boolean {
   const control = (e.target as Element).closest(CONTROLS);
@@ -65,6 +66,16 @@ function isMeantForNestedControl(e: React.MouseEvent): boolean {
  */
 function isFromPortal(e: React.MouseEvent): boolean {
   return !e.currentTarget.contains(e.target as Node);
+}
+
+/**
+ * Dragging across a row to copy its text ends in a click on the row. A plain
+ * click never does this: pressing the button clears any earlier selection.
+ */
+function isSelectingText(e: React.MouseEvent): boolean {
+  const selection = window.getSelection();
+  if (selection === null || selection.isCollapsed) return false;
+  return selection.getRangeAt(0).intersectsNode(e.currentTarget);
 }
 
 /** True when the browser, not the router, should handle this anchor click. */
@@ -110,7 +121,7 @@ function linkElementProps(
       if (e.altKey || isMeantForNestedControl(e)) return;
       e.preventDefault(); // a <button> in a form would submit it
       if (e.metaKey || e.ctrlKey || e.shiftKey) openInNewTab();
-      else activate();
+      else if (!isSelectingText(e)) activate();
     },
 
     onAuxClick(e) {
@@ -144,7 +155,7 @@ function linkElementProps(
 
 /**
  * Whether the URL is the one the target leads to: same route, same params,
- * and every query value the target names. Params are compared decoded, since
+ * and every query key the target names holding the value it names. Params are compared decoded, since
  * the address bar and `buildPath` may encode one value differently.
  */
 function isCurrentTarget(target: LinkTarget, state: RouterState): boolean {
@@ -154,8 +165,8 @@ function isCurrentTarget(target: LinkTarget, state: RouterState): boolean {
     if (key in params && params[key] !== String(value)) return false;
   }
   for (const [key, value] of Object.entries(target.search ?? {})) {
-    if (value === undefined) continue;
-    const wanted = (Array.isArray(value) ? value : [value]).map(String);
+    // `undefined` names the key to say it is absent: an "All" filter.
+    const wanted = value === undefined ? [] : [value].flat().map(String);
     const actual = state.searchParams.getAll(key);
     if (wanted.length !== actual.length || wanted.some((v, i) => v !== actual[i])) return false;
   }

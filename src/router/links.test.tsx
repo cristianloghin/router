@@ -212,6 +212,23 @@ describe("useLink: on an element that is not a link", () => {
     expect(window.history.length).toBe(before + 1);
   });
 
+  it("does not follow a click that ends a text selection, only a later one", () => {
+    render(<App><Card /></App>);
+    const name = screen.getByText("name");
+    window.getSelection()!.selectAllChildren(name);
+    fireEvent.click(name);
+    expect(url()).toBe("/");
+    window.getSelection()!.removeAllRanges();
+    fireEvent.click(name);
+    expect(url()).toBe("/walls/7?mode=live");
+  });
+
+  it("ignores clicks on a player's controls", async () => {
+    render(<App><Card><video controls data-testid="player" /></Card></App>);
+    await userEvent.click(screen.getByTestId("player"));
+    expect(url()).toBe("/");
+  });
+
   it("ignores clicks that bubble out of a portal", async () => {
     render(<App><Card>{createPortal(<p>dialog backdrop</p>, document.body)}</Card></App>);
     await userEvent.click(screen.getByText("dialog backdrop"));
@@ -266,7 +283,9 @@ describe("useLink: aria-current", () => {
     expect(current("/search?mode=rec&tags=a&tags=b", live)).toBeNull();
     expect(current("/search?mode=live&tags=a", live)).toBeNull();
     expect(current("/search?mode=live", link("/search"))).toBe("page");
-    expect(current("/search", link("/search", { search: { mode: undefined } }))).toBe("page");
+    const any = link("/search", { search: { mode: undefined } });
+    expect(current("/search?page=2", any)).toBe("page");
+    expect(current("/search?mode=live", any)).toBeNull();
   });
 
   it("compares params decoded", () => {

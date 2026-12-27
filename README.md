@@ -12,6 +12,10 @@ A React library that unifies browser routing and **workspace** navigation — in
   - [AppProvider](#appprovider)
   - [RouterView](#routerview)
   - [Link](#link)
+  - [useLink: any element as a link](#uselink-any-element-as-a-link)
+  - [useBackLink](#usebacklink)
+  - [Redirects](#redirects)
+  - [Typed queries](#typed-queries)
   - [Nested routes](#nested-routes)
   - [Dynamic params](#dynamic-params)
   - [Wildcard routes](#wildcard-routes)
@@ -29,7 +33,7 @@ A React library that unifies browser routing and **workspace** navigation — in
   - [useQueryState](#usequerystate)
   - [useMeta](#usemeta)
   - [usePrompt](#useprompt)
-- [Imperative navigation](#imperative-navigation)
+- [Navigating without a click](#navigating-without-a-click)
 - [Workspaces](#workspaces)
   - [defineWorkspaces](#defineworkspaces)
   - [Auth rules](#auth-rules)
@@ -123,8 +127,13 @@ const routes = defineRoutes({
   "/settings":         { component: SettingsLayout, index: SettingsIndex },
   "/settings/profile": { component: ProfileSettings },
   "/files/*":          { component: FileExplorer },
+  "/profile":          { redirect: "/settings/profile" },
 });
 ```
+
+Each entry is checked against its own key: a component or guard that reads a
+param the path lacks is a compile error, and so is a redirect to a route that
+does not exist. Pass the map as a literal, as above, for the keys to survive.
 
 Rules:
 - All keys must start with `/`
@@ -195,17 +204,156 @@ Renders the matched route chain at the current URL. Place it wherever you want p
 Type-safe navigation link. Supports all standard anchor attributes.
 
 ```tsx
-<Link to="/users/42">View user</Link>
-<Link to="/settings" replace>Settings</Link>
-<Link to="/about" state={{ from: "home" }}>About</Link>
+<Link to="/settings">Settings</Link>
+<Link to="/users/:id" params={{ id: "42" }}>View user</Link>
+<Link to="/search" search={{ q: "router", page: 2 }}>Search</Link>
+<Link to="/settings" replace state={{ from: "home" }}>Settings</Link>
 
 // External links — rendered as a plain <a>
 <Link href="https://example.com">External</Link>
 ```
 
+`to` is a route key, never a finished URL: params go in `params` and the query
+in `search`. Both are encoded for you, so an id of `1/edit` stays one path
+segment. Once your routes are [registered](#full-typescript-types), all three
+are checked — an unknown route, a missing param or a query key the route does
+not declare won't compile.
+
+In `search`, arrays repeat the key and `undefined` leaves it out of the URL.
+
+The link to the page being shown gets `aria-current="page"`. That means the
+same params, and the same value for every query key the link names:
+
+```tsx
+<Link to="/cameras" search={{ site: undefined }}>All</Link>       {/* current when there is no ?site */}
+<Link to="/cameras" search={{ site: "North" }}>North</Link>       {/* current on ?site=North */}
+```
+
+`activeClassName` is broader: it matches the route pattern whatever the
+params, and stays on for child routes. `exactActiveClassName` leaves out the
+children.
+
 The `href` escape hatch renders whatever you give it, with one exception:
 `javascript:` and `data:` URLs are dropped and the anchor renders without an
 `href`. React only warns about those; they still execute on click.
+
+### `useLink`: any element as a link
+
+Most calls to a `navigate()` function are click handlers on things that are
+not anchors: cards, table rows, menu items. Make them links instead. `useLink`
+takes the same arguments as `Link` and returns the props to spread:
+
+```tsx
+function WallCard({ wall }: { wall: Wall }) {
+  const link = useLink("/walls/:id", { params: { id: wall.id }, search: { mode: "live" } });
+  return <div className="card" {...link}>{wall.name}</div>;
+}
+```
+
+The element can be focused, follows Enter, opens a new tab on middle-click and
+on Ctrl/Cmd-click, and is announced as a link. Controls inside it — a delete
+button, a checkbox, a video player, another link — keep their clicks to
+themselves, and selecting its text to copy it does not follow the link.
+
+It is a hook, so a list needs a component per item, as above.
+
+Two things only a real `<a>` can do: the context menu's *Open in new tab* and
+the URL preview on hover. Prefer `Link` where the layout allows. For a **table
+row**, use both. A `<tr>` announced as a link is no longer a row to a screen
+reader, so put a `Link` in the main cell and give the row only the mouse
+handlers:
+
+```tsx
+function WallRow({ wall }: { wall: Wall }) {
+  const { onClick, onAuxClick, onMouseDown } = useLink("/walls/:id", { params: { id: wall.id } });
+  return (
+    <tr onClick={onClick} onAuxClick={onAuxClick} onMouseDown={onMouseDown}>
+      <td><Link to="/walls/:id" params={{ id: wall.id }}>{wall.name}</Link></td>
+      <td><button onClick={() => remove(wall.id)}>Delete</button></td>
+    </tr>
+  );
+}
+```
+
+### `useBackLink`
+
+A Back control that is a real link:
+
+```tsx
+const back = useBackLink({ fallback: "/walls" });
+return <a {...back}>Back</a>;
+```
+
+Its `href` is the previous entry, with the query it had, and a click goes back
+to it, so filters survive and the browser's forward button still works. When
+there is nothing to go back to — a deep link, a new tab — it leads to
+`fallback` and replaces the current entry.
+
+A fallback that takes params or a query is written with
+[`link()`](#navigating-without-a-click):
+`fallback: link("/walls/:id", { params: { id } })`.
+
+### Redirects
+
+A route can lead somewhere else instead of rendering:
+
+```tsx
+defineRoutes({
+  "/":               { redirect: "/walls" },
+  "/find":           { redirect: { to: "/search", search: { q: "" } } },
+  "/monitoring/:id": { redirect: ({ id }) => ({ to: "/walls/:id", params: { id } }) },
+  "/walls":          { component: Walls },
+  "/walls/:id":      { component: Wall },
+  "/search":         { component: Search, query: searchQuery },
+});
+```
+
+Targets are checked against the map's own keys. A redirect applies on every
+way in — links, a cold load, back/forward — and never adds a history entry of
+its own. It is followed before guards and prompts, which only see the final
+route. The query of the original URL is not carried over.
+
+A route has either a `redirect` or a `component`. Redirects that lead back to
+themselves go nowhere: the app stays where it is (on the loading state for a
+cold load), and the console names the cycle in development.
+
+### Typed queries
+
+Declare a route's query next to its component, and it arrives as a prop:
+
+```tsx
+const searchQuery = defineQuery({
+  q:    { type: "string" },
+  page: { type: "number", default: 1 },
+});
+
+function Search({ query }: RouteProps<"/search", typeof searchQuery>) {
+  // query.q    → string | undefined   (no default — may be absent)
+  // query.page → number               (default declared)
+}
+
+defineRoutes({
+  "/search": { component: Search, query: searchQuery },
+});
+```
+
+The same declaration checks every link's `search`. To *change* the query of
+the route you are on, pass the schema to
+[`useQueryState`](#usequerystate) — `const [, setQuery] = useQueryState(searchQuery)`.
+
+`RouteProps` takes the path and, if the route has one, the type of its query
+schema. Components written inline in the map get their `params` typed without
+it, but one that reads `query` needs the annotation:
+
+```tsx
+"/search": {
+  component: ({ query }: RouteProps<"/search", typeof searchQuery>) => <Results q={query.q} />,
+  query: searchQuery,
+},
+```
+
+A route accepts only the query keys it declares itself. When child routes
+share a layout's query, give them the same schema, or spread it into theirs.
 
 ### Nested routes
 
@@ -224,7 +372,7 @@ const routes = defineRoutes({
   "/settings/security": { component: SecuritySettings },
 });
 
-function SettingsLayout({ outlet }: RouteComponentProps<{}>) {
+function SettingsLayout({ outlet }: RouteProps<"/settings">) {
   return (
     <div>
       <nav>
@@ -256,7 +404,7 @@ defineRoutes({
   "/posts/:slug/comments/:commentId": { component: CommentDetail },
 });
 
-function UserDetail({ params }: RouteComponentProps<{ id: string }>) {
+function UserDetail({ params }: RouteProps<"/users/:id">) {
   // params.id is typed as string
   return <div>User {params.id}</div>;
 }
@@ -269,10 +417,12 @@ defineRoutes({
   "/files/*": { component: FileExplorer },
 });
 
-function FileExplorer({ params }: RouteComponentProps<{ "*": string }>) {
+function FileExplorer({ params }: RouteProps<"/files/*">) {
   const filePath = params["*"]; // e.g. "docs/readme.md"
   return <div>{filePath}</div>;
 }
+
+<Link to="/files/*" params={{ "*": "docs/readme.md" }}>readme</Link>
 ```
 
 ### Lazy components
@@ -330,13 +480,12 @@ const routes = defineRoutes({
   "/day": { component: DayView },  // → https://example.com/Planner/day
 });
 
-navigate("/day");                  // still "/day", not "/Planner/day"
-<Link to="/day">Day</Link>         // renders href="/Planner/day"
+<Link to="/day">Day</Link>         // still "/day"; renders href="/Planner/day"
 ```
 
 The base is stripped when the router reads the URL and prepended when it
-writes it, so every path you pass to `navigate()`, `Link`, `useParams()` or a
-route key is base-free. `<Link>` still renders a real URL in `href`, so
+writes it, so every path you pass to `Link`, `link()`, `useParams()` or a
+route key is base-free. Links still render a real URL in `href`, so
 middle-click, "copy link address" and the browser's hover preview all work.
 
 `workspaceBasePath` composes underneath it — with both defaults in play a
@@ -365,7 +514,7 @@ defineRoutes({
 });
 ```
 
-Guards run on **every** way into a route: `navigate()`, a cold load straight
+Guards run on **every** way into a route: a link, a cold load straight
 onto the route (a deep link, a bookmark, a PWA launch), and the browser's own
 back/forward.
 
@@ -395,7 +544,7 @@ Throw `notFound()` from inside a route component to signal a 404. It throws a se
 ```tsx
 import { notFound } from "@mikrostack/router";
 
-function UserDetail({ params }: RouteComponentProps<{ id: string }>) {
+function UserDetail({ params }: RouteProps<"/users/:id">) {
   const user = use(fetchUser(params.id));
   if (!user) notFound();
   return <div>{user.name}</div>;
@@ -409,33 +558,19 @@ function UserDetail({ params }: RouteComponentProps<{ id: string }>) {
 ### `useNavigation`
 
 ```tsx
-function MyComponent() {
-  const { navigate, back, buildPath } = useNavigation();
-
-  return (
-    <>
-      <button onClick={() => navigate("/settings")}>Settings</button>
-      <button onClick={() => navigate("/users/:id", { params: { id: "42" } })}>User 42</button>
-      <button onClick={() => navigate("/about", { replace: true })}>Replace</button>
-      <button onClick={back}>Back</button>
-    </>
-  );
-}
+const { back, buildPath } = useNavigation();
 ```
 
 | Method | Signature | Description |
 |---|---|---|
-| `navigate` | `(to: string, options?) => void` | Push or replace the current URL |
-| `back` | `() => void` | Go to the previous history entry |
+| `back` | `() => void` | Go to the previous history entry. For a control the user clicks, prefer [`useBackLink`](#usebacklink). |
 | `buildPath` | `(pattern: string, params?) => string` | Interpolate a path pattern with params (values are URL-encoded) |
+| `navigate` | `(to: string, options?) => void` | **Deprecated** — see below |
 
-**`navigate` options:**
-
-| Option | Type | Description |
-|---|---|---|
-| `replace` | `boolean` | Replace instead of push |
-| `state` | `Record<string, unknown>` | Attach state to the history entry. The router merges its own `__mksRouterIndex` key into the same object to track back/forward; leave that key alone. |
-| `params` | `Record<string, string>` | Interpolate `:param` segments in `to` |
+`navigate(to, { params, replace, state })` still works, but accepts any string
+without checking it. Use [`useLink`](#uselink-any-element-as-a-link) or `Link`
+where the user clicks something, and
+[`go(link(…))`](#navigating-without-a-click) where nothing is clicked.
 
 ### `useLocation`
 
@@ -524,11 +659,14 @@ function SearchResults() {
 `setSearchParams` *replaces* the current history entry, so it changes the query
 without adding a back step — it is for mutating the query of the route you are
 already on. To land on a different route with a query already set, put it on
-the navigation target instead: `navigate("/search?q=router")`.
+the link instead: `<Link to="/search" search={{ q: "router" }}>`.
 
 ### `useQueryState`
 
 Typed, serialized URL query state. Handles `string`, `number`, `boolean`, `string[]`, and `number[]`.
+
+A route that declares its [`query`](#typed-queries) receives it as a prop; use
+this hook with the same schema to change it, or on its own anywhere else.
 
 ```tsx
 function FilterPanel() {
@@ -603,7 +741,7 @@ function EditForm() {
 }
 ```
 
-Covers all four ways out of a route: `navigate()`, `back()`, page unload, and
+Covers all four ways out of a route: links and `go()`, `back()`, page unload, and
 the browser's own back/forward — which in an installed PWA means Android
 hardware back and iOS edge-swipe. Declining a browser back leaves you on the
 current route with the address bar restored.
@@ -614,32 +752,47 @@ navigation, which is prompt-exempt throughout.
 
 ---
 
-## Imperative navigation
+## Navigating without a click
 
-For use outside of React components (e.g. in event handlers, service layers, or Axios interceptors):
+Sometimes there is nothing to turn into a link: a command palette, a service
+layer, a target only known at runtime. `link()` builds a target as a value,
+and `go()` navigates to it. Both work outside React.
 
 ```tsx
-import { navigate } from "@mikrostack/router";
+import { go, link } from "@mikrostack/router";
 
-// Navigates using the active AppProvider's router store
-navigate("/login", { replace: true });
-navigate("/users/:id", { params: { id: "42" } });
-navigate("/search?q=router");                      // query string on the target
-navigate("/camera/:id?live=1", { params: { id: "42" } });
+go(link("/login", { replace: true }));
+go(link("/users/:id", { params: { id: "42" } }));
+go(link("/search", { search: { q: "router" }, state: { from: "palette" } }));
 ```
 
-Interpolated params are URL-encoded, so a value containing `/`, `?` or `#`
-stays one path segment instead of restructuring the URL — an id of `1/edit`
-becomes `1%2Fedit`. `useParams()` decodes on the way back, so it reports the
-value you passed in. The same applies to workspace URLs.
+`link()` takes the same arguments as `Link` and `useLink`, and is checked the
+same way. `go()` accepts nothing but its result, so an unchecked path cannot
+slip in. Inside `defineRoutes`, write targets as plain values instead
+(`{ to: "/walls/:id", params: { id } }`): they are checked against the map
+itself.
 
-> `navigate` is a no-op until an `AppProvider` has mounted.
+| Option | Type | Description |
+|---|---|---|
+| `params` | per route | Values for the `:param` and `*` segments of the route |
+| `search` | per route | The destination's query |
+| `replace` | `boolean` | Replace the current history entry instead of adding one |
+| `state` | `Record<string, unknown>` | Attached to the history entry. The router merges its own `__mksRouterIndex` key into the same object to track back/forward; leave that key alone. |
 
-A query string on the target lands in the address bar and in
-`useSearchParams()`/`useQueryState()`; the route still matches on the pathname
-alone, so `useLocation().path` reads `/search`, not `/search?q=router`. The
-same applies to `<Link to="/search?q=router">` — its `href` carries the query,
-while its active state is decided by the pathname.
+> `go()` does nothing until an `AppProvider` has mounted; in development it
+> says so in the console.
+
+Param values are URL-encoded, so one containing `/`, `?` or `#` stays one path
+segment instead of restructuring the URL — an id of `1/edit` becomes
+`1%2Fedit`. `useParams()` decodes on the way back, so it reports the value you
+passed in. The same applies to workspace URLs.
+
+A route matches on the pathname alone: after following a link to `/search`
+with a query, `useLocation().path` reads `/search`, and the query is in
+`searchParams`.
+
+The older `navigate()` export still works but is deprecated: it accepts any
+string without checking it.
 
 ---
 
@@ -1032,8 +1185,7 @@ declare module "@mikrostack/router" {
 }
 
 // In any component — no generics needed:
-const { navigate } = useNavigation();
-navigate("/camera/:id", { params: { id: "cam-4" } }); // keys + params checked
+const camera = useLink("/camera/:id", { params: { id: "cam-4" } }); // keys, params and query checked
 const { open } = useWorkspaceActions();
 
 // Fully typed — template keys and params are checked at compile time
@@ -1055,6 +1207,7 @@ Without registration, keys are plain strings (no checking). An explicit generic 
 ```ts
 // Setup
 defineRoutes(map)
+defineQuery(schema)     // a route's query, typed for its component and its links
 defineWorkspaces(map)
 AppProvider
 
@@ -1063,8 +1216,14 @@ RouterView
 Link
 Workspaces              // renders the container for the active adapter
 
+// Links
+useLink(to, options?)      → props that make any element a link
+useBackLink({ fallback })  → the same, for a Back control
+link(to, options?)         → a target as a value
+go(link)                   // navigate where nothing is clicked; works outside React
+
 // Router hooks
-useNavigation()       → { navigate, back, buildPath }
+useNavigation()       → { back, buildPath, navigate (deprecated) }
 useLocation()         → { path, searchParams, inWorkspace, canGoBack, isTransitioning }
 useRoute(pattern)     → { matched, exact, params }
 useParams(pattern)    → ExtractParams<pattern>
@@ -1083,8 +1242,8 @@ useWorkspaceContainer()  → HTMLElement | null   // the active container's scro
 // Typing (optional, zero-runtime)
 Register                 // declare module augmentation with { routes, workspaces }
 
-// Imperative
-navigate(to, options?)
+// Deprecated
+navigate(to, options?)  // use useLink, or go(link(…))
 
 // Utilities
 notFound()
@@ -1094,7 +1253,10 @@ shallowEqual(a, b)      // one-level equality — pass as isEqual for collection
 WorkspaceError          // extends Error, has .code and .workspaceId
 WorkspaceComponentProps // { workspace, channel }
 WorkspaceDescriptor     // { id, template, title, params, createdAt, auth }
-RouteComponentProps     // { params, outlet }
+RouteProps<Path, Query?>  // a route component's props: { params, outlet, query }
+RouteComponentProps<P>  // { params: P, outlet }
+LinkValue               // what link() returns
+LinkElementProps        // what useLink() returns
 RouteErrorProps         // { error, reset, path }
 ```
 
