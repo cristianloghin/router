@@ -354,6 +354,11 @@ here once its open questions are settled.
   straight from `src/` with HMR; exercises the whole API surface in a real
   browser. See [playground/README.md](playground/README.md).
 - Node ≥ 20.19 (Vite 7); CI uses Node 24.
+- **The chbus peer range has an explicit ceiling** (`>=0.4.0 <0.8.0`) because
+  `^0.4.0` means 0.4.x only: an app on any later chbus failed to install with
+  ERESOLVE. The dev dependency tracks the newest minor in the range, so CI
+  tests what apps install. When chbus ships a new minor, run typecheck and
+  tests against it, then raise both.
 
 ## Releasing
 

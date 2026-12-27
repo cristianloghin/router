@@ -37,12 +37,12 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@mikrostack/chbus": "^0.4.0",
+    "@mikrostack/chbus": ">=0.4.0 <0.8.0",
     "react": ">=18.0.0",
     "react-dom": ">=18.0.0"
   },
   "devDependencies": {
-    "@mikrostack/chbus": "^0.4.0",
+    "@mikrostack/chbus": "^0.7.0",
     "@testing-library/jest-dom": "^6.0.0",
     "@testing-library/react": "^15.0.0",
     "@testing-library/user-event": "^14.0.0",

@@ -43,16 +43,6 @@ Usage inventory that drove this list (vms-frontend, RR v7):
 
 ## Parity gaps (adoption blockers first)
 
-### 0. Widen the `@mikrostack/chbus` peer range
-
-Not an RR parity gap, but it blocks adoption in any app that already uses
-chbus. The peer range is `^0.4.0`, which for 0.x means 0.4.x only; chbus is
-at 0.6.1 (buffered channels landed in 0.6.0). An app on chbus 0.5 or later
-gets an npm ERESOLVE on install. Run the suite against 0.6, widen the range
-(e.g. `>=0.4.0 <0.7.0`), and fix README's stale "Requires `^0.3.1`". The
-app should then pass its own bus to `AppProvider`, so workspace traffic and
-app traffic share one bus and one logger.
-
 ### 1. `useBlocker` — blocker state machine for custom dialogs
 
 > **Superseded (2026-12-16)** by `useDirty` + `confirmLeave`, piece 4 of
@@ -409,8 +399,6 @@ BroadcastChannel traffic. Branch coverage is lowest exactly there
 
 ## Suggested order
 
-0. chbus peer range (0) — small; do it before the first chbus-using app
-   installs the router.
 1. Declarative navigation — settle its open questions first (the route
    typing spike leads), and classify vms-frontend's and Planner's
    `useNavigate` calls to validate it. Then phase 1 (links, `query`,

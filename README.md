@@ -74,7 +74,7 @@ npm install @mikrostack/router
 npm install react react-dom @mikrostack/chbus
 ```
 
-Requires `@mikrostack/chbus` `^0.3.1`.
+Requires `@mikrostack/chbus` `>=0.4.0 <0.8.0`.
 
 ---
 
