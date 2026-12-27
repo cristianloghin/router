@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState, useTransition } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useSyncExternalStore } from "react";
 import { RenderedPathContext, useRouterStore } from "../router/context";
 import { useRouteRegistry } from "../router/registryContext";
 import { useAppConfig } from "../provider/context";
 import { matchPathPrefix } from "../router/matcher";
 import { RouteBoundary, resolveLoading } from "../router/boundaries";
+import { readQuery, type QueryParamSchema } from "../utils/params";
 import type { RouteErrorProps } from "../router/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -126,7 +127,8 @@ export function RouterView({
   const chain = registry.getMatchChain(path);
 
   type RouteDef = {
-    component: React.ComponentType<{ params: Record<string, string>; outlet: React.ReactNode }>;
+    component: React.ComponentType<RouteElementProps>;
+    query?: QueryParamSchema;
     index?: React.ComponentType;
     loading?: React.ComponentType | React.ReactNode;
     error?: React.ComponentType<RouteErrorProps>;
@@ -193,7 +195,15 @@ export function RouterView({
       resolvedOutlet = <IndexComponent />;
     }
 
-    const element = (
+    const element = def.query ? (
+      <QueryRoute
+        component={InnerComponent}
+        schema={def.query}
+        path={path}
+        params={params}
+        outlet={resolvedOutlet}
+      />
+    ) : (
       <InnerComponent params={params} outlet={resolvedOutlet} />
     );
 
@@ -223,6 +233,56 @@ export function RouterView({
       <RenderedPathContext.Provider value={path}>{outlet}</RenderedPathContext.Provider>
     </div>
   );
+}
+
+// ─── QueryRoute ───────────────────────────────────────────────────────────────
+
+interface RouteElementProps {
+  params: Record<string, string>;
+  outlet: React.ReactNode;
+  query?: Record<string, unknown>;
+}
+
+/**
+ * Renders a route that declares a `query`, delivering it as a prop. A
+ * component of its own so that only such routes re-render when the query
+ * changes; RouterView itself does not subscribe to it.
+ *
+ * The store moves to the next URL while this route may still be on screen
+ * (see RenderedPathContext), and the query it holds then belongs to that
+ * route. So the prop follows the store only while the store is on `path`, and
+ * otherwise keeps the last query that was this route's own.
+ */
+function QueryRoute({
+  component: Component,
+  schema,
+  path,
+  params,
+  outlet,
+}: RouteElementProps & {
+  component: React.ComponentType<RouteElementProps>;
+  schema: QueryParamSchema;
+  path: string;
+}): React.ReactElement {
+  const store = useRouterStore();
+  const getOwnSearch = () => {
+    const state = store.getSnapshot();
+    return state.path === path ? state.searchParams : null;
+  };
+  const ownSearch = useSyncExternalStore(
+    useCallback((cb: () => void) => store.subscribe(cb), [store]),
+    getOwnSearch,
+    getOwnSearch,
+  );
+  // State set during render rather than a ref: a transition's render can be
+  // thrown away, and a ref written there would leak the next route's query
+  // into the one still showing.
+  const [heldSearch, setHeldSearch] = useState(() => ownSearch ?? new URLSearchParams());
+  if (ownSearch !== null && ownSearch !== heldSearch) setHeldSearch(ownSearch);
+  const search = ownSearch ?? heldSearch;
+
+  const query = useMemo(() => readQuery(schema, search), [schema, search]);
+  return <Component params={params} outlet={outlet} query={query} />;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

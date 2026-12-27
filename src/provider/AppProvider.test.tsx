@@ -6,6 +6,7 @@ import { AppProvider } from "./AppProvider";
 import { RouterView } from "../components/RouterView";
 import { navigate as imperativeNavigate } from "../router/RouterContext";
 import { defineRoutes } from "../router/RouteRegistry";
+import type { RawRouteMap } from "../router/types";
 import { defineWorkspaces } from "../workspaces/defineWorkspaces";
 import { useNavigation, useLocation } from "../router/hooks";
 import { useWorkspaces, useWorkspaceActions } from "../workspaces/hooks";
@@ -455,7 +456,7 @@ describe("AppProvider: route guards", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  function guardedWrapper(guardedRoutes: Parameters<typeof defineRoutes>[0]) {
+  function guardedWrapper(guardedRoutes: RawRouteMap) {
     const map = defineRoutes(guardedRoutes);
     return ({ children }: { children: React.ReactNode }) => (
       <AppProvider routes={map} workspaces={workspaces} config={{ adapter: "stack" }}>
@@ -805,7 +806,7 @@ describe("AppProvider: React.StrictMode", () => {
 describe("AppProvider: guards on initial load", () => {
   function renderAt(
     initialPath: string,
-    guardedRoutes: Parameters<typeof defineRoutes>[0],
+    guardedRoutes: RawRouteMap,
     config: Record<string, unknown> = {},
   ) {
     window.history.replaceState(null, "", initialPath);
@@ -890,7 +891,7 @@ describe("AppProvider: async guards on initial load", () => {
 
   function renderAt(
     initialPath: string,
-    guardedRoutes: Parameters<typeof defineRoutes>[0],
+    guardedRoutes: RawRouteMap,
     config: Record<string, unknown> = {},
   ) {
     window.history.replaceState(null, "", initialPath);

@@ -58,6 +58,42 @@ export type InferQueryState<TSchema extends QueryParamSchema> = Flatten<
   }
 >;
 
+/**
+ * The inverse of `InferQueryState`: the schemas whose state fits TState. A
+ * key TState requires must declare a `default`, since only that guarantees a
+ * value.
+ */
+export type SchemaFor<TState> = {
+  [K in keyof TState]-?: {
+    type: {
+      [N in ParamType]: InferParamType<N> extends TState[K] ? N : never;
+    }[ParamType];
+  } & (undefined extends TState[K]
+    ? { default?: QueryParamDescriptor["default"] }
+    : { default: NonNullable<QueryParamDescriptor["default"]> });
+};
+
+/** Values a link's `search` can carry when no schema types it. */
+export type SearchValues = Record<string, QueryParamValue | undefined>;
+
+/**
+ * A link's `search`, typed by the target route's schema. Every key is
+ * optional, defaults included — the target reads its default when the link
+ * says nothing — and an `undefined` value is left out of the URL.
+ */
+export type SearchInput<TSchema extends QueryParamSchema> = {
+  [K in keyof TSchema]?: InferParamType<TSchema[K]["type"]> | undefined;
+};
+
+/**
+ * Declares a query schema outside the route map, so that a component's props
+ * can be typed from it: `RouteProps<"/search", typeof searchQuery>`. The same
+ * schema works with `useQueryState` to write the query.
+ */
+export function defineQuery<const TSchema extends QueryParamSchema>(schema: TSchema): TSchema {
+  return schema;
+}
+
 // ─── Primitives ───────────────────────────────────────────────────────────────
 
 export function serialize(value: unknown, type: ParamType): string | string[] {
@@ -92,6 +128,49 @@ export function deserialize(raw: string | string[] | undefined, type: ParamType)
 }
 
 // ─── URLSearchParams integration ──────────────────────────────────────────────
+
+/**
+ * Reads a query schema from URLSearchParams: declared types deserialized,
+ * defaults applied. Backs both `useQueryState` and the `query` prop.
+ */
+export function readQuery<TSchema extends QueryParamSchema>(
+  schema: TSchema,
+  searchParams: URLSearchParams,
+): InferQueryState<TSchema> {
+  const result: Record<string, unknown> = {};
+  for (const [key, { type, default: def }] of Object.entries(schema)) {
+    if (searchParams.has(key)) {
+      const isArray = type === "string[]" || type === "number[]";
+      result[key] = deserialize(
+        isArray ? searchParams.getAll(key) : searchParams.get(key)!,
+        type,
+      );
+    } else if (def !== undefined) {
+      // A function default is a read-time thunk — the only way to express a
+      // default that is not a static literal, e.g. `() => todayISO()`. No
+      // ParamType deserializes to a function, so this is unambiguous.
+      result[key] = typeof def === "function" ? def() : def;
+    }
+    // Neither → the key is genuinely absent, so it is omitted rather than
+    // filled with undefined. That is what makes the value match its
+    // (optional) type instead of lying about it.
+  }
+  return result as InferQueryState<TSchema>;
+}
+
+/** Serializes a link's `search`: arrays repeat the key, `undefined` is omitted. */
+export function searchToString(search: SearchValues): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(search)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const v of value) params.append(key, String(v));
+    } else {
+      params.set(key, String(value));
+    }
+  }
+  return params.toString();
+}
 
 /**
  * Reads schema-declared keys from URLSearchParams and returns a typed record.

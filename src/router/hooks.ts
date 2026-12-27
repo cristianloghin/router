@@ -9,14 +9,22 @@ import type {
   BuildPathArgs,
   NavigateOptions,
 } from "./types";
+import { readQuery } from "../utils/params";
 import type { QueryParamSchema, InferQueryState } from "../utils/params";
 
 // ─── useNavigation ────────────────────────────────────────────────────────────
 
 export interface UseNavigationReturn {
-  /** Navigate to a route key with typed params (see Register in types). */
+  /**
+   * Navigate to a route key with typed params (see Register in types).
+   * @deprecated Use `useLink` (or `<Link>`) where the user activates
+   * something, and `go(link(…))` where nothing is clicked.
+   */
   navigate<TPath extends RoutePath>(to: TPath, ...args: NavigateArgs<TPath>): void;
-  /** Raw string escape hatch — external URLs or dynamically built paths. */
+  /**
+   * Navigate to a raw path string. Nothing about it is checked.
+   * @deprecated Use `useLink` or `go(link(…))`; a query goes in `search`.
+   */
   navigate(to: string, options?: NavigateOptions): void;
   back(): void;
   buildPath<TPath extends RoutePath>(path: TPath, ...args: BuildPathArgs<TPath>): string;
@@ -177,37 +185,12 @@ export function useQueryState<TSchema extends QueryParamSchema>(
 ): [InferQueryState<TSchema>, (patch: Partial<InferQueryState<TSchema>>) => void] {
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const state = useMemo(() => {
-    const result = {} as Record<string, unknown>;
-    for (const [key, descriptor] of Object.entries(schema)) {
-      const { type, default: def } = descriptor;
-      const raw =
-        type === "string[]" || type === "number[]"
-          ? searchParams.getAll(key)
-          : searchParams.get(key) ?? undefined;
-
-      const isArray = type === "string[]" || type === "number[]";
-      const hasValue = isArray
-        ? (raw as string[]).length > 0
-        : raw !== undefined;
-
-      if (!hasValue) {
-        // No default declared → the key is genuinely absent, so omit it
-        // rather than filling it with undefined. That is what makes the
-        // value match its (optional) type instead of lying about it.
-        if (def !== undefined) {
-          // A function default is a read-time thunk — the only way to express
-          // a default that is not a static literal, e.g. `() => todayISO()`.
-          // No ParamType deserializes to a function, so this is unambiguous.
-          result[key] = typeof def === "function" ? def() : def;
-        }
-      } else {
-        result[key] = deserializeQueryParam(raw!, type);
-      }
-    }
-    return result as InferQueryState<TSchema>;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  const state = useMemo(
+    () => readQuery(schema, searchParams),
+    // The schema is usually an inline literal; its identity is not a change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [searchParams],
+  );
 
   const setState = useCallback(
     (patch: Partial<InferQueryState<TSchema>>) => {
@@ -234,24 +217,6 @@ export function useQueryState<TSchema extends QueryParamSchema>(
   );
 
   return [state, setState];
-}
-
-function deserializeQueryParam(
-  raw: string | string[],
-  type: QueryParamSchema[string]["type"],
-): unknown {
-  switch (type) {
-    case "string":
-      return raw as string;
-    case "number":
-      return Number(raw as string);
-    case "boolean":
-      return (raw as string) === "true";
-    case "string[]":
-      return Array.isArray(raw) ? raw : [raw];
-    case "number[]":
-      return Array.isArray(raw) ? raw.map(Number) : [Number(raw)];
-  }
 }
 
 // ─── useMeta ──────────────────────────────────────────────────────────────────

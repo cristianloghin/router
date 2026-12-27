@@ -1,24 +1,42 @@
-import { matchPath, specificity } from "./matcher";
-import type { RawRouteMap, RouteMap } from "./types";
-
-// Minimal ambient declaration — the project has no Node types; bundlers
-// statically replace the `process.env.NODE_ENV` token in browser builds.
-declare const process: { env?: { NODE_ENV?: string } } | undefined;
+import { buildTarget, matchPath, pathnameOf, specificity } from "./matcher";
+import { isDevelopment } from "../utils/env";
+import type { RawRouteMap, RouteDefinitionFor, RouteMap } from "./types";
 
 // ─── defineRoutes ─────────────────────────────────────────────────────────────
 
-export function defineRoutes<TMap extends RawRouteMap>(map: TMap): RouteMap<TMap> {
-  // Validate keys
-  for (const key of Object.keys(map)) {
+/**
+ * Declares the app's route map. Each entry is checked against its own key:
+ * a component's `params`, a guard's `params`, the `query` prop against the
+ * route's schema, and redirect targets against the map's other keys.
+ *
+ * The `const` type parameter keeps keys and schema literals exact, which is
+ * what `Register` types links from.
+ */
+export function defineRoutes<
+  const TMap extends { [K in keyof TMap]: RouteDefinitionFor<K & string, TMap[K], TMap> },
+>(map: TMap): TMap {
+  for (const [key, definition] of Object.entries(map as unknown as RawRouteMap)) {
     if (!key.startsWith("/")) {
       throw new Error(
         `[router] Route key "${key}" must start with "/". ` +
           `All route keys are absolute path patterns.`,
       );
     }
+    if (definition.redirect !== undefined && definition.component !== undefined) {
+      throw new Error(
+        `[router] Route "${key}" declares both "redirect" and "component". ` +
+          `A redirect renders nothing — keep one of them.`,
+      );
+    }
   }
-  return Object.freeze({ ...map }) as RouteMap<TMap>;
+  return Object.freeze({ ...map });
 }
+
+/**
+ * Hops after which redirects count as a cycle. A visited set alone would miss
+ * a redirect function that names a new path every time.
+ */
+const MAX_REDIRECTS = 20;
 
 // ─── RouteRegistry ────────────────────────────────────────────────────────────
 
@@ -60,6 +78,9 @@ export class RouteRegistry {
       for (const candidate of this.keys) {
         if (candidate === key) continue;
         if (!isStrictSegmentPrefix(candidate, key)) continue;
+        // A redirect renders nothing, so it has no outlet to nest a child in:
+        // "/settings" may redirect to "/settings/profile".
+        if (routes[candidate]!.redirect !== undefined) continue;
         if (candidate.length > bestLength) {
           bestParent = candidate;
           bestLength = candidate.length;
@@ -73,11 +94,7 @@ export class RouteRegistry {
     }
 
     // Cycle detection: throws in development, silent no-op in production (spec §2.1).
-    const isProduction =
-      typeof process !== "undefined" && process.env?.NODE_ENV === "production";
-    if (!isProduction) {
-      this.detectCycles();
-    }
+    if (isDevelopment()) this.detectCycles();
   }
 
   /**
@@ -104,6 +121,37 @@ export class RouteRegistry {
     }
 
     return chain;
+  }
+
+  /**
+   * Follows `redirect` entries from a path (query allowed) to the one that
+   * renders. Returns the path unchanged when it is not a redirect, and null
+   * when the redirects never arrive — reported in development, by name.
+   */
+  resolveRedirect(path: string): string | null {
+    const visited = [path];
+    let current = path;
+    for (;;) {
+      const pathname = pathnameOf(current);
+      const key = this.getMatchChain(pathname).pop();
+      const redirect = key === undefined ? undefined : this._routes[key]!.redirect;
+      if (key === undefined || redirect === undefined) return current;
+
+      const target =
+        typeof redirect === "function"
+          ? redirect(matchPath(key, pathname).params as Record<string, never>)
+          : redirect;
+      current = typeof target === "string" ? target : buildTarget(target);
+
+      const isCycle = visited.includes(current) || visited.length > MAX_REDIRECTS;
+      visited.push(current);
+      if (isCycle) {
+        if (isDevelopment()) {
+          console.error(`[router] Redirect cycle, going nowhere: ${visited.join(" → ")}`);
+        }
+        return null;
+      }
+    }
   }
 
   getParent(path: string): string | null {

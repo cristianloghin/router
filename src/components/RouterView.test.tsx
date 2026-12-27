@@ -4,6 +4,7 @@ import React, { lazy } from "react";
 import { RouterView } from "./RouterView";
 import { RouterTestProvider } from "../test-utils/RouterTestProvider";
 import { defineRoutes } from "../router/RouteRegistry";
+import type { RawRouteMap } from "../router/types";
 import { RouterStore } from "../router/RouterContext";
 import { RouterStoreContext } from "../router/context";
 import { RouteRegistryContext } from "../router/registryContext";
@@ -221,7 +222,7 @@ describe("RouterView: notFound() sentinel", () => {
   // them in the opposite order to 18. CI runs React 18, so that test only
   // guards the regression once a React 19 job exists (ROADMAP R1).
 
-  function renderWithStore(map: Parameters<typeof defineRoutes>[0], at: string) {
+  function renderWithStore(map: RawRouteMap, at: string) {
     window.history.replaceState(null, "", at);
     const store = new RouterStore({});
     const registry = new RouteRegistry(defineRoutes(map));
@@ -295,7 +296,7 @@ describe("RouterView: scroll restoration", () => {
     scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   });
 
-  function registryFor(r: ReturnType<typeof defineRoutes>) {
+  function registryFor(r: RawRouteMap) {
     return new RouteRegistry(r);
   }
 

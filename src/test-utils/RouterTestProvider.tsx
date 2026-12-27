@@ -12,7 +12,7 @@ import { RouteRegistryContext } from "../router/registryContext";
 import type { RawRouteMap } from "../router/types";
 
 interface RouterTestProviderProps {
-  routes: ReturnType<typeof defineRoutes>;
+  routes: RawRouteMap;
   initialPath?: string;
   meta?: Record<string, unknown>;
   workspaceBasePath?: string;
@@ -32,7 +32,7 @@ export function RouterTestProvider({
   if (!storeRef.current) {
     window.history.replaceState(null, "", initialPath);
     storeRef.current = new RouterStore(meta, workspaceBasePath);
-    registryRef.current = new RouteRegistry(routes as ReturnType<typeof defineRoutes<RawRouteMap>>);
+    registryRef.current = new RouteRegistry(routes as RawRouteMap);
   }
 
   React.useEffect(() => {
