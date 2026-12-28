@@ -47,6 +47,53 @@ export function readHistoryIndex(): number | null {
   return typeof value === "number" ? value : null;
 }
 
+// ─── history.state position ───────────────────────────────────────────────────
+
+/**
+ * Key under which each entry carries its place in the *browser's* history.
+ *
+ * Not the same as the index above: a workspace entry reuses the index of the
+ * route it covers, so indexes cannot say how many steps apart two entries
+ * are. Undoing a browser back or forward needs exactly that, for
+ * `history.go()`.
+ */
+export const HISTORY_POSITION_KEY = "__mksRouterPosition";
+
+/**
+ * `at` counts steps along one `line` of consecutive entries. An entry the
+ * router did not write (a `#fragment` link, another script) breaks the line,
+ * and distances are only known within one.
+ */
+export interface HistoryPosition {
+  line: string;
+  at: number;
+}
+
+/** Reads the position off the current history entry, or null if it has none. */
+export function readHistoryPosition(): HistoryPosition | null {
+  const state = window.history.state;
+  if (typeof state !== "object" || state === null) return null;
+  const value = (state as Record<string, unknown>)[HISTORY_POSITION_KEY];
+  if (typeof value !== "object" || value === null) return null;
+  const { line, at } = value as Partial<HistoryPosition>;
+  return typeof line === "string" && typeof at === "number" ? { line, at } : null;
+}
+
+/** The position for an entry about to replace, or follow, the current one. */
+export function nextHistoryPosition(mode: "push" | "replace"): HistoryPosition {
+  const current = readHistoryPosition();
+  if (current === null) return { line: Math.random().toString(36).slice(2), at: 0 };
+  return mode === "push" ? { ...current, at: current.at + 1 } : current;
+}
+
+/** Steps from one entry to another for `history.go()`, or null when unknown. */
+export function stepsBetween(
+  from: HistoryPosition | null,
+  to: HistoryPosition | null,
+): number | null {
+  return from !== null && to !== null && from.line === to.line ? to.at - from.at : null;
+}
+
 // ─── HistoryStack ─────────────────────────────────────────────────────────────
 
 interface HistoryEntry {

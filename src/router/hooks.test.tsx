@@ -566,17 +566,31 @@ describe("usePrompt: popstate interception", () => {
     vi.restoreAllMocks();
   });
 
-  it("does not prompt when leaving a workspace URL — workspace nav is exempt", () => {
+  it("does not prompt on the way into a workspace or back to the route it covers", () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     act(() => { store.navigate("/editor"); });
     renderHook(() => usePrompt("Leave?", true), { wrapper: makeWrapper(store) });
 
-    popTo("/workspace/cam/ws-1");          // into the workspace — already exempt
+    popTo("/workspace/cam/ws-1");
     expect(store.getSnapshot().inWorkspace).toBe(true);
-    popTo("/");                            // back out of it
+    popTo("/editor");
 
     expect(confirmSpy).not.toHaveBeenCalled();
-    expect(store.getSnapshot().path).toBe("/");
+    expect(store.getSnapshot().inWorkspace).toBe(false);
+    vi.restoreAllMocks();
+  });
+
+  it("prompts when leaving a workspace also leaves the route it covers", () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    act(() => { store.navigate("/editor"); });
+    renderHook(() => usePrompt("Leave?", true), { wrapper: makeWrapper(store) });
+
+    popTo("/workspace/cam/ws-1");
+    popTo("/");
+
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    expect(store.getSnapshot().path).toBe("/editor");
+    expect(window.location.pathname).toBe("/editor");
     vi.restoreAllMocks();
   });
 

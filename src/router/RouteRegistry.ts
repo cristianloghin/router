@@ -1,6 +1,8 @@
+import type React from "react";
 import { buildTarget, matchPath, pathnameOf, specificity } from "./matcher";
 import { isDevelopment } from "../utils/env";
 import type { RawRouteMap, RouteDefinitionFor, RouteMap } from "./types";
+import type { ConfirmLeaveProps } from "./unsaved";
 
 // ─── defineRoutes ─────────────────────────────────────────────────────────────
 
@@ -152,6 +154,15 @@ export class RouteRegistry {
         return null;
       }
     }
+  }
+
+  /** The `confirmLeave` declared by a route or the nearest route above it. */
+  findConfirmLeave(key: string | null): React.ComponentType<ConfirmLeaveProps> | undefined {
+    for (let k = key; k !== null; k = this.getParent(k)) {
+      const dialog = this._routes[k]?.confirmLeave;
+      if (dialog !== undefined) return dialog;
+    }
+    return undefined;
   }
 
   getParent(path: string): string | null {

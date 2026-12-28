@@ -136,6 +136,10 @@ body {
   margin-bottom: 16px;
 }
 
+dialog.card {
+  margin: auto;
+}
+
 .card h2,
 .card h3 {
   margin-top: 0;

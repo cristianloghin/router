@@ -32,7 +32,9 @@ A React library that unifies browser routing and **workspace** navigation — in
   - [useSearchParams](#usesearchparams)
   - [useQueryState](#usequerystate)
   - [useMeta](#usemeta)
+  - [useDirty](#usedirty)
   - [usePrompt](#useprompt)
+- [Unsaved changes](#unsaved-changes)
 - [Navigating without a click](#navigating-without-a-click)
 - [Workspaces](#workspaces)
   - [defineWorkspaces](#defineworkspaces)
@@ -180,7 +182,8 @@ The single root provider. Must wrap your entire application.
 | `basePath` | `string` | `""` | Sub-path the whole app is served from, e.g. `"/Planner"`. Stripped when reading the URL and prepended when writing it, so route keys stay absolute from `/`. See [Serving from a sub-path](#serving-from-a-sub-path). |
 | `workspaceBasePath` | `string` | `"/workspace"` | URL prefix for workspace paths, *within* the app (composes under `basePath`) |
 | `onNavigate` | `(event: NavigationEvent) => void` | — | Called after every navigation |
-| `onBeforeNavigate` | `(event & { cancel }) => void` | — | Called before navigation; call `cancel()` to block navigation |
+| `confirmLeave` | `React.ComponentType<ConfirmLeaveProps>` | the browser's `confirm()` | The dialog shown before leaving unsaved work. See [Unsaved changes](#unsaved-changes). |
+| `onBeforeNavigate` | `(event & { cancel }) => void` | — | Called before navigation; `cancel()` blocks it. For unsaved work use `useDirty` instead |
 
 **`AppProvider` props (outside `config`):**
 
@@ -310,8 +313,8 @@ defineRoutes({
 
 Targets are checked against the map's own keys. A redirect applies on every
 way in — links, a cold load, back/forward — and never adds a history entry of
-its own. It is followed before guards and prompts, which only see the final
-route. The query of the original URL is not carried over.
+its own. It is followed before guards and the question about unsaved changes,
+which only see the final route. The query of the original URL is not carried over.
 
 A route has either a `redirect` or a `component`. Redirects that lead back to
 themselves go nowhere: the app stays where it is (on the loading state for a
@@ -727,28 +730,131 @@ function ThemeToggle() {
 }
 ```
 
-### `usePrompt`
+### `useDirty`
 
-Blocks navigation (and page unload) with a confirmation when a condition is true.
+Reports that a component holds unsaved changes. The user is then asked before
+leaving, by a dialog you own (see [Unsaved changes](#unsaved-changes)).
 
 ```tsx
-function EditForm() {
-  const [isDirty, setIsDirty] = useState(false);
+const markSaved = useDirty(isDirty, { save });
+```
 
-  usePrompt("You have unsaved changes. Leave?", isDirty);
+### `usePrompt`
 
-  return <form onChange={() => setIsDirty(true)}>...</form>;
+> Deprecated. Use `useDirty`: it asks only when the unsaved work would be
+> lost, and the dialog is yours.
+
+`usePrompt("Leave?", isDirty)` asks before *any* route change while the
+condition is true. It uses the browser's `confirm()` with your text, or the
+app's `confirmLeave` dialog once there is one.
+
+---
+
+## Unsaved changes
+
+A component reports the fact; the route map says how to ask about it.
+
+```tsx
+function EditWall({ params }: RouteProps<"/walls/:id/edit">) {
+  const form = useWallForm(params.id);
+  useDirty(form.isDirty, { save: form.save });
+  return <form>…</form>;
+}
+
+// Once for the app…
+<AppProvider routes={routes} config={{ confirmLeave: UnsavedChanges }}>
+
+// …or for one route and everything nested in it. The nearest one wins.
+defineRoutes({
+  "/walls/:id/edit": { component: EditWall, confirmLeave: UnsavedWall },
+});
+```
+
+Any number of components can report. Without a `confirmLeave`, the browser's
+own `confirm()` asks.
+
+### What asks
+
+Leaving does: a link, `go()`, `back()`, and the browser's own back and forward,
+which in an installed PWA includes Android's back button and the iOS edge
+swipe. While the dialog is open the page and the address bar stay put; the
+navigation then goes ahead or is dropped, and the forward history survives
+either way. Closing or reloading the tab shows the browser's own warning, which
+no site can replace.
+
+"Leaving" means leaving the route the reporting component renders under:
+
+| Navigation | Asks? |
+|---|---|
+| To another route | yes |
+| Same route, other params (`/walls/1` → `/walls/2`) | yes |
+| Between children of a layout, when the *layout* reports | no |
+| Only the query changes | no |
+| Opening a workspace, or closing it back to the page beneath | no |
+
+So report from the component whose work would be lost. A component outside
+`RouterView`, or inside a workspace, is never left by navigating; it only gets
+the tab-close warning.
+
+### The dialog
+
+```tsx
+function UnsavedChanges({ to, stay, discard, save, isSaving }: ConfirmLeaveProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  // A layout effect, so that closing can return focus before the element goes.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  return (
+    <dialog ref={ref} onCancel={stay}>
+      <p>Leave without saving?</p>
+      <button onClick={stay}>Keep editing</button>
+      <button onClick={discard}>Discard</button>
+      {save && <button onClick={save} disabled={isSaving}>Save and leave</button>}
+    </dialog>
+  );
 }
 ```
 
-Covers all four ways out of a route: links and `go()`, `back()`, page unload, and
-the browser's own back/forward — which in an installed PWA means Android
-hardware back and iOS edge-swipe. Declining a browser back leaves you on the
-current route with the address bar restored.
+| Prop | Meaning |
+|---|---|
+| `to` | where the user is heading: a path with its query |
+| `stay()` | don't leave |
+| `discard()` | leave without saving |
+| `save()` | save, then leave. `undefined` unless everything unsaved can be saved |
+| `isSaving` | true until the save has finished |
 
-Two things deliberately do *not* prompt: query-string changes on the current
-route (the route stays mounted, so there is nothing to lose), and workspace
-navigation, which is prompt-exempt throughout.
+It renders beside `RouterView`'s page, so it sees the same contexts. With a
+library dialog that closes itself on every button (Radix's
+`AlertDialog.Action`, for one), prevent that on Save: a close that calls
+`stay()` while the save is running means "never mind".
+
+### Saving
+
+`save` returns, or resolves to, **whether it saved**. On `false`, or when it
+rejects, the user stays on the page. TypeScript insists on the answer, because
+a submit handler that returns early on an invalid form would otherwise look
+like a success.
+
+Leaving straight after your own Save button is the other half. At that moment
+React has not rendered `isDirty` as false yet, so say it with the function
+`useDirty` returns:
+
+```tsx
+const markSaved = useDirty(isDirty, { save });
+
+async function submit() {
+  if (!(await save())) return;
+  markSaved();
+  go(link("/walls"));
+}
+```
+
+It holds until the component next renders dirty, so later edits are protected
+again.
 
 ---
 
@@ -1230,7 +1336,8 @@ useParams(pattern)    → ExtractParams<pattern>
 useSearchParams()     → [URLSearchParams, setSearchParams]
 useQueryState(schema) → [state, setState]
 useMeta()             → [meta, setMeta]
-usePrompt(msg, when)
+useDirty(isDirty, { save })  → markSaved()
+usePrompt(msg, when)  // deprecated: use useDirty
 
 // Workspace hooks
 useWorkspaces()          → { workspaces, current, adapterType }   // subscribing; useWorkspaces(selector, isEqual?) selects a slice
@@ -1257,6 +1364,7 @@ RouteProps<Path, Query?>  // a route component's props: { params, outlet, query 
 RouteComponentProps<P>  // { params: P, outlet }
 LinkValue               // what link() returns
 LinkElementProps        // what useLink() returns
+ConfirmLeaveProps       // what a confirmLeave dialog receives
 RouteErrorProps         // { error, reset, path }
 ```
 

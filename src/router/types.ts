@@ -1,5 +1,6 @@
 import type React from "react";
 import type { WorkspaceDescriptor } from "../workspaces/types";
+import type { ConfirmLeaveProps } from "./unsaved";
 import type {
   InferQueryState,
   QueryParamSchema,
@@ -87,6 +88,11 @@ interface RouteDefinitionBase<TPath extends string, TComponent> {
     params: ExtractParams<TPath>,
     context: NavigationContext,
   ) => boolean | string | Promise<boolean | string>;
+  /**
+   * The dialog shown before leaving this route, or one nested in it, with
+   * unsaved changes. The nearest one wins, then `config.confirmLeave`.
+   */
+  confirmLeave?: React.ComponentType<ConfirmLeaveProps>;
   parent?: null;
   redirect?: never;
 }
@@ -104,6 +110,7 @@ export interface RedirectDefinition<TPath extends string = string, TTarget = Red
   component?: never;
   guard?: never;
   query?: never;
+  confirmLeave?: never;
   parent?: never;
 }
 

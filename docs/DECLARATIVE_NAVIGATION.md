@@ -1,8 +1,8 @@
 # Declarative navigation — design proposal
 
-> **Status: phase 1 shipped (2026-12-27), phases 2–4 proposed.** Links,
-> redirects and typed queries are documented in README.md, their invariants in
-> DEV.md. What follows is still to build. Per house rules the design is agreed
+> **Status: phases 1 (2026-12-27) and 2 (2026-12-28) shipped, 3–4 proposed.**
+> Links, redirects, typed queries and unsaved changes are documented in
+> README.md, their invariants in DEV.md. What follows is still to build. Per house rules the design is agreed
 > before code: resolve a phase's open questions, then build it, move its
 > invariants into DEV.md and delete it here.
 
@@ -33,18 +33,10 @@ RR, this proposal answers the same needs the router's own way.
 
 ## What it fixes
 
-From the 2026-12-16 API review. The typing problems it found (`navigate()`
-checking nothing, links unable to carry a query, `RouteComponentProps` not
-compiling) went with phase 1; these remain:
+From the 2026-12-16 API review. The typing problems it found went with phase
+1, the overlapping and single-slot ways to stop a navigation with phase 2;
+these remain:
 
-- **Three overlapping ways to stop a navigation, none complete:** `guard`
-  (entry, per route), `usePrompt` (native `confirm()` only),
-  `onBeforeNavigate` (global; on a workspace navigation `cancel()` blocks only
-  the URL change). `useBlocker` would be a fourth.
-- **`usePrompt` is a single slot.** It assigns `store.onPrompt`; two dirty
-  components overwrite each other, and whichever cleans up first deletes
-  the prompt for both — the other stays dirty, unprotected. The slot is synchronous (`(message) => boolean`), which is
-  why a custom dialog cannot hold a navigation today.
 - **`go()` is a no-op before `AppProvider` mounts** (reported in development
   since phase 1), so an early redirect (an Axios interceptor on boot) is
   still lost.
@@ -153,51 +145,6 @@ defineRoutes({
   [WORKSPACE_WINDOWS.md](WORKSPACE_WINDOWS.md) (proposed: `close`, `become`,
   `show`).
 
-### 3. Unsaved changes are a fact too
-
-```tsx
-function EditWall() {
-  useDirty(form.isDirty, { save: form.submit });   // the fact, and how to keep the work
-  …
-}
-
-defineRoutes({ "/walls/:id/edit": { component: EditWall, confirmLeave: UnsavedChanges } });
-// or once for the app: <AppProvider config={{ confirmLeave: UnsavedChanges }}>
-
-function UnsavedChanges({ to, proceed, stay, save }: ConfirmLeaveProps) { … }  // app-owned UI;
-                                                                          // save only when a reporter offered one
-```
-
-- **Replaces** `usePrompt`, roadmap item 1 (`useBlocker`) and the cancelling
-  half of `onBeforeNavigate` (which becomes observe-only, or goes).
-- **Any number of reporters.** `useDirty` registers with a counted registry,
-  not a slot; the route is dirty while any reporter on it is.
-- **Only leaving asks.** A reporter belongs to the route it renders under
-  (`RouteBoundary` can provide the key). A navigation asks only if it leaves
-  a dirty reporter's route — the key drops out of the target's matched
-  chain, or that route's own params change (wall A → wall B asks even though
-  React keeps the instance). Moving between children of a dirty layout does
-  not ask. That covers vms-frontend's blocker predicate
-  (`!next.path.includes("videowalls")`) without a predicate, provided the
-  edit state is reported from the walls layout, which is what that predicate
-  suggests. Whether some app still needs a target predicate is open
-  question 9.
-- **A reporter can offer to save** (agreed 2026-12-17):
-  `useDirty(isDirty, { save })`. With `save` provided the dialog gets a third
-  action, so it can offer Save, Discard and Cancel — `save` runs, and the
-  navigation proceeds only if it resolves. Planner's event editor wants
-  exactly this.
-- **Without a declared dialog** the fallback is the native `confirm()`, so
-  nothing changes for apps that don't opt in. `beforeunload` stays native —
-  browsers allow no custom UI there.
-- **Integration:** the store's prompt check (in `navigate`, `back` and
-  `handlePopState`) becomes asynchronous: the navigation is held pending
-  while the dialog is open, then committed or dropped. On popstate the URL
-  has already moved, so the entry is re-pushed while the dialog shows (P2
-  already does this on refusal) and replayed on `proceed`. The P2
-  exemptions carry over unchanged: workspace navigation and query-only
-  changes never ask. Order stays confirm → guard/conditions → commit.
-
 ## What stays imperative
 
 - **`go(link)`** — for when nothing is clicked.
@@ -211,7 +158,6 @@ function UnsavedChanges({ to, proceed, stay, save }: ConfirmLeaveProps) { … } 
 |---|---|
 | `go(link(…))` after a mutation or an auth change | exits, conditions |
 | `useNavigation().back` | `"origin"` exits (`useBackLink` for what is clicked) |
-| `usePrompt`, `onBeforeNavigate` → `cancel()` | `useDirty` + `confirmLeave` |
 | `guard` | kept for async entry checks; `requires`/`otherwise` for live ones |
 | `config.auth.isAuthenticated` | later: conditions |
 
@@ -220,7 +166,6 @@ Old APIs keep working, deprecated, while apps migrate; remove them before
 
 ## Effect on the roadmap
 
-- **Item 1, `useBlocker`** → superseded by piece 3.
 - **Items 2 (outlet data) and 3 (route meta), and A (named slots), B (route
   modules), C (query priming)** → unchanged. They are route data and fit this
   direction as they stand.
@@ -228,19 +173,18 @@ Old APIs keep working, deprecated, while apps migrate; remove them before
 ## Phases
 
 1. ~~**Links**~~ — shipped.
-2. **Unsaved changes:** `useDirty` + `confirmLeave`. Needed for vms-frontend
-   parity anyway (it replaces `useBlocker`).
+2. ~~**Unsaved changes**~~ — shipped.
 3. **Exits** on routes. Workspace exits are pinned
    ([WORKSPACE_WINDOWS.md](WORKSPACE_WINDOWS.md)).
 4. **Conditions:** routes, then workspace auth.
 
-Phase 2 unblocks adoption. Phases 3 and 4 are where the design is most
-its own and benefit most from real use first.
+Phases 3 and 4 are where the design is most its own and benefit most from
+real use first.
 
 ## Migration and validation
 
 Classify every `useNavigate` call in vms-frontend (18 per
-the 2026-08-03 inventory) and Planner:
+the 2026-08-03 inventory; not done yet) and Planner (below):
 
 | Kind | Becomes |
 |---|---|
@@ -250,6 +194,15 @@ the 2026-08-03 inventory) and Planner:
 | Cancel / back | `useBackLink` or an `"origin"` exit |
 | Anything else | `go(link)` |
 
+Planner has 21 `navigate` calls (read 2026-12-28). Eight are clicks: opening
+and creating things in the library, a day's arrow, the edit buttons on an
+event's sheet. Three are the editors' shared "close", which stands for two
+facts: Cancel, a Back link, and saved, an exit. Ten stay `go(link(…))`:
+swiping between days, weeks and months, tapping an empty spot on a grid (the
+time comes from where the tap landed), search hits, the header's view menu.
+That is close to half, but it is a gesture-driven calendar, and those ten are
+the "nothing to turn into a link" case rather than a sign of a missing piece.
+
 The split validates the design: if most calls land in the last row, the
 proposal is wrong about where navigation comes from. Expect the vms-frontend
 migration to become a redesign of those call sites rather than a port — the
@@ -257,12 +210,14 @@ original 2–3 day estimate assumed a port.
 
 ## Open questions
 
-Numbers are kept stable; 1, 2 and 8 were settled by phase 1.
+Numbers are kept stable; 1, 2 and 8 were settled by phase 1, 9 by phase 2.
 
 3. **Exit defaults.** Push or replace by default? Does an exit from a
-   component that reported dirty skip the confirmation (the component itself
-   is leaving — after a save, `isDirty` may not have re-rendered to false
-   yet)? Leaning yes.
+   component that reported dirty skip the confirmation? For a `created` or
+   `saved` exit it should, but for `cancel` it should not, so the exit alone
+   does not say. Phase 2 answers it for navigation with the function
+   `useDirty` returns ("this is saved now"); leaning towards exits needing
+   nothing more.
 4. **Conditions vs unsaved changes.** When a condition fails on a dirty route
    (session expired mid-edit), is the move forced or confirmed? Forced is
    honest — the route is no longer valid — but loses work; that argues for
@@ -271,12 +226,7 @@ Numbers are kept stable; 1, 2 and 8 were settled by phase 1.
    checks as conditions that start `"pending"`?
 6. **Workspace exit vocabulary.** Pinned 2026-12-17 — see
    [WORKSPACE_WINDOWS.md](WORKSPACE_WINDOWS.md).
-7. **Names.** Still open: `requires`, `otherwise`, `exits`, `useDirty`,
-   `confirmLeave`.
-9. **Is "only leaving asks" enough?** Check vms-frontend's
-   `UnsafeChangesDialog`: if its dirty state can be reported from the route
-   whose subtree it protects, no target predicate is needed. If not,
-   `useDirty(isDirty, { allow: (to) => … })` is the fallback.
+7. **Names.** Still open: `requires`, `otherwise`, `exits`.
 10. **Typing an exit's payload.** Infer an exit function's parameter from the
     component's declared `ExitProps`. Phase 1 showed the direction that works
     (component to map, see DEV.md on `SchemaFor`); the reverse silently

@@ -1,5 +1,5 @@
-import { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
-import { RenderedPathContext, useRouterStore } from "./context";
+import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { RenderedPathContext, RouteScopeContext, useRouterStore } from "./context";
 import { matchPath } from "./matcher";
 import type {
   ExtractParams,
@@ -9,6 +9,7 @@ import type {
   BuildPathArgs,
   NavigateOptions,
 } from "./types";
+import type { SaveUnsaved } from "./unsaved";
 import { readQuery } from "../utils/params";
 import type { QueryParamSchema, InferQueryState } from "../utils/params";
 
@@ -241,31 +242,73 @@ export function useMeta<TMeta extends Record<string, unknown>>(): [
   return [meta, setMeta];
 }
 
-// ─── usePrompt ────────────────────────────────────────────────────────────────
+// ─── useDirty ─────────────────────────────────────────────────────────────────
 
-export function usePrompt(message: string, when: boolean): void {
-  const store = useRouterStore();
+export interface UseDirtyOptions {
+  /**
+   * Lets the `confirmLeave` dialog offer to save before leaving. Return (or
+   * resolve to) `true` once the work is saved; `false` or a rejection keeps
+   * the user on the page.
+   */
+  save?: SaveUnsaved;
+}
 
+/**
+ * Reports unsaved changes. The user is asked before leaving the route this
+ * component renders under — not when moving between that route's children, and
+ * not on query changes. Any number of components can report.
+ *
+ * Returns a function that says "this is saved now", for leaving in the same
+ * step as saving, before `isDirty` has had a chance to become false:
+ *
+ * ```tsx
+ * const markSaved = useDirty(isDirty);
+ * const submit = () => { save(draft); markSaved(); go(link("/notes")); };
+ * ```
+ *
+ * It holds until the component next renders dirty, so later edits are
+ * protected again.
+ */
+export function useDirty(isDirty: boolean, { save }: UseDirtyOptions = {}): () => void {
+  const { unsaved } = useRouterStore();
+  const route = useContext(RouteScopeContext);
+  const path = useContext(RenderedPathContext);
+  const [id] = useState(() => ({}));
+  const markSaved = useCallback(() => unsaved.clear(id), [unsaved, id]);
+
+  // On every render, not on change: it keeps `save` current, and it is what
+  // makes the next edit after markSaved() count.
   useEffect(() => {
-    if (!when) {
-      delete store.onPrompt;
+    if (!isDirty) {
+      unsaved.clear(id);
       return;
     }
+    unsaved.report(id, {
+      scope: route !== null && path !== null ? { ...route, path } : null,
+      save,
+    });
+  });
+  useEffect(() => markSaved, [markSaved]);
 
-    store.onPrompt = () => window.confirm(message);
+  return markSaved;
+}
 
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      // Legacy channel — modern browsers show their own message regardless.
-      e.returnValue = message;
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
+// ─── usePrompt ────────────────────────────────────────────────────────────────
 
-    return () => {
-      delete store.onPrompt;
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-    };
-  }, [message, when, store]);
+/**
+ * Asks before any route change while `when` is true.
+ * @deprecated Use `useDirty`, which asks only when the unsaved work would be
+ * lost, with `confirmLeave` for the dialog.
+ */
+export function usePrompt(message: string, when: boolean): void {
+  const { unsaved } = useRouterStore();
+  const [id] = useState(() => ({}));
+
+  useEffect(() => {
+    if (!when) return;
+    unsaved.report(id, { scope: "any-route", message });
+    return () => unsaved.clear(id);
+  }, [unsaved, id, message, when]);
 }
 
 // ─── Typed overloads for consumers (re-exported with RouteMap generics) ───────

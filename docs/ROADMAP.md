@@ -32,7 +32,8 @@ and delete the entry — same lifecycle as the original spec docs).
 > the route map decides where they lead. See
 > [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md). Phase 1 (links,
 > redirects, typed queries) shipped 2026-12-27, and with it **item 4,
-> declarative redirects**. Phase 2 supersedes item 1; the other items fit the
+> declarative redirects**. Phase 2 (`useDirty` + `confirmLeave`) shipped
+> 2026-12-28 and replaced **item 1, `useBlocker`**. The other items fit the
 > direction as they stand.
 
 Usage inventory that drove this list (vms-frontend, RR v7):
@@ -42,43 +43,7 @@ Usage inventory that drove this list (vms-frontend, RR v7):
 
 ---
 
-## Parity gaps (adoption blockers first)
-
-### 1. `useBlocker` — blocker state machine for custom dialogs
-
-> **Superseded (2026-12-16)** by `useDirty` + `confirmLeave`, piece 3 of
-> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md). The need below is
-> unchanged and still blocks adoption; the predicate in the sketch is
-> covered there by "only leaving asks" (open question 9). Kept for the
-> requirements: both consumers, P2's popstate handling and its exemptions.
-
-The one hard blocker. `usePrompt` is native-`confirm()` only. vms-frontend's
-`UnsafeChangesDialog` (unsaved wall edits) needs RR's resumable model: block
-the navigation, render app-owned dialog UI, then let the user resolve it.
-`onBeforeNavigate` + `cancel()` cannot express "hold this navigation pending
-an async decision", and it is app-global config, not component-local.
-
-Proposed shape:
-
-```tsx
-const blocker = useBlocker(({ next }) => isDirty && !next.path.includes("videowalls"))
-// blocker.state: "idle" | "blocked"
-// blocker.next: target location while blocked
-// blocker.proceed(): resume the held navigation
-// blocker.reset(): discard it, stay put
-```
-
-Design notes: one active blocker per mount is fine (RR allows one globally);
-must interact sanely with guards (guards run after a blocker proceeds, not
-before it blocks) and with workspace navigation (swipe/scroll sync already
-bypasses prompts — blockers should follow the same rule).
-
-Second consumer: Planner's `EventEditor` holds an unsaved draft and already
-ships its own `ConfirmDialog` — a native `confirm()` inside an installed PWA
-reads as a defect. `usePrompt` now covers the browser's own back button
-(P2, shipped); `useBlocker` must inherit that popstate handling rather than
-re-open the hole — including the re-push-on-refusal and the two exemptions
-(workspace exit, query-only changes) documented in DEV.md.
+## Parity gaps
 
 ### 2. Parent→child data through the outlet
 
@@ -365,8 +330,8 @@ BroadcastChannel traffic. Branch coverage is lowest exactly there
     channel message arrives in that tab and the reply comes back; the
     launching tab's URL never changes.
   - Back/forward: browser back and forward across routes and a workspace
-    open/close; a `usePrompt` refusal on back keeps the page and re-pushes
-    the entry; a guard runs on popstate.
+    open/close; staying on a dirty page after back keeps the page, the
+    address bar and the forward entries; a guard runs on popstate.
   - Stack: open → focus → close returns to the origin route.
 - [ ] Run it in CI after the unit tests, read-only permissions, with
       `--trace off` (turn traces on only to debug a failure).
@@ -375,10 +340,10 @@ BroadcastChannel traffic. Branch coverage is lowest exactly there
 
 ## Suggested order
 
-1. Declarative navigation phase 2 (`useDirty` + `confirmLeave`) — replaces
-   item 1 and is what unblocks vms-frontend. Before it, classify
-   vms-frontend's and Planner's `useNavigate` calls: that validates the
-   direction, and answers whether "only leaving asks" is enough.
+1. Try phases 1 and 2 in Planner, then in vms-frontend. There, check that
+   `UnsafeChangesDialog`'s dirty state can be reported from the walls layout:
+   its predicate (`isDirty && !next.path.includes("videowalls")`) then needs
+   no equivalent. If it cannot, `useDirty` needs a way to allow a target.
 2. Named slots (A) — dissolves the walls section's worst contortion *during*
    its migration rather than porting the contortion.
 3. Route meta (3) — small; route data, like the rest of the direction.

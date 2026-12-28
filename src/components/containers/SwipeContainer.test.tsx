@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AppProvider } from "../../provider/AppProvider";
+import { HISTORY_INDEX_KEY, HISTORY_POSITION_KEY } from "../../router/history";
 import { SwipeContainer } from "./SwipeContainer";
 import { useWorkspaceContainer } from "./containerContext";
 import { defineRoutes } from "../../router/RouteRegistry";
@@ -273,6 +274,29 @@ describe("SwipeContainer: scroll→URL sync", () => {
     const track = getTrack();
     scrollTrackTo(track, 200, 0); // settle on page 0 → root
     expect(window.location.pathname).toBe("/");
+  });
+
+  it("keeps the entry's place in the history, so Back still works after a swipe", async () => {
+    render(
+      <Provider>
+        <Opener title="A" />
+        <Actions />
+        <SwipeContainer>
+          <div data-testid="root-page">Dashboard</div>
+        </SwipeContainer>
+      </Provider>,
+    );
+    await act(async () => {
+      await userEvent.click(screen.getByTestId("open-A"));
+    });
+    const stamp = window.history.state as Record<string, unknown>;
+    const { [HISTORY_INDEX_KEY]: index, [HISTORY_POSITION_KEY]: position } = stamp;
+    expect(position).toBeDefined();
+    scrollTrackTo(getTrack(), 200, 0);
+    expect(window.history.state).toEqual({
+      [HISTORY_INDEX_KEY]: index,
+      [HISTORY_POSITION_KEY]: position,
+    });
   });
 
   it("scroll settle does not push history entries (replace semantics)", async () => {

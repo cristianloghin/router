@@ -1,5 +1,6 @@
 import { defineRoutes } from "@mikrostack/router";
 import { authStore } from "./authStore";
+import { DraftPage } from "./drafts";
 import {
   Home,
   About,
@@ -14,7 +15,6 @@ import {
   AccessDenied,
   OriginLauncher,
   QueryPlayground,
-  DirtyForm,
   MetaPage,
   LazyPage,
   WallsShell,
@@ -86,6 +86,6 @@ export const routes = defineRoutes({
   "/launcher": { component: OriginLauncher },
 
   "/query": { component: QueryPlayground },
-  "/prompt": { component: DirtyForm },
+  "/drafts/:id": { component: DraftPage },
   "/meta": { component: MetaPage },
 });

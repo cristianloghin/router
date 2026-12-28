@@ -14,8 +14,10 @@ import {
   go,
   link,
   useBackLink,
+  useDirty,
   useLink,
   useParams,
+  type ConfirmLeaveProps,
   type RouteComponentProps,
   type RouteMap,
   type RouteProps,
@@ -96,6 +98,27 @@ const everyKind = defineRoutes({
   "/search-lazy": { component: React.lazy(async () => ({ default: Search })), query: searchQuery },
 });
 export const everyKindSurvives: "/class/:id" extends keyof typeof everyKind ? true : false = true;
+// A route can carry its own dialog without upsetting any of that…
+const Leave = ({ to, stay, discard, save, isSaving }: ConfirmLeaveProps) => (
+  <dialog open>
+    {to} <button onClick={stay} /> <button onClick={discard} />
+    <button onClick={save} disabled={isSaving || save === undefined} />
+  </dialog>
+);
+export const withDialog = defineRoutes({
+  "/users/:id": { component: User, confirmLeave: Leave },
+  "/search": { component: Search, query: searchQuery, confirmLeave: Leave },
+});
+export const withDialogSurvives: Equal<keyof typeof withDialog, "/users/:id" | "/search"> = true;
+defineRoutes({
+  // @ts-expect-error a redirect shows no page, so there is nothing to leave
+  "/": { redirect: "/users", confirmLeave: Leave },
+  "/users": { component: Page },
+});
+defineRoutes({
+  // @ts-expect-error the dialog wants something the router does not pass
+  "/users": { component: Page, confirmLeave: (_: { message: string }) => null },
+});
 // …and so is a map that was typed loosely before it got here.
 declare const looseMap: RouteMap;
 defineRoutes(looseMap);
@@ -241,4 +264,15 @@ export function Row({ id }: { id: string }) {
       <Link to="/users" search={{ q: "x" }}>All</Link>
     </>
   );
+}
+
+// ─── useDirty ─────────────────────────────────────────────────────────────────
+
+export function Form({ submit }: { submit: () => void }) {
+  const markSaved: () => void = useDirty(true, { save: async () => true });
+  useDirty(false);
+  useDirty(true, { save: () => false });
+  // @ts-expect-error a save must say whether it worked
+  useDirty(true, { save: submit });
+  return <button onClick={markSaved} />;
 }

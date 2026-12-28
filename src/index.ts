@@ -9,6 +9,7 @@ export {
   useSearchParams,
   useQueryState,
   useMeta,
+  useDirty,
   usePrompt,
 } from "./router/hooks";
 export { link, useLink, useBackLink } from "./router/links";
@@ -62,6 +63,8 @@ export type {
   LinkOptions,
 } from "./router/types";
 export type { LinkElementProps } from "./router/links";
+export type { ConfirmLeaveProps, SaveUnsaved } from "./router/unsaved";
+export type { UseDirtyOptions } from "./router/hooks";
 
 export type {
   WorkspaceTemplate,

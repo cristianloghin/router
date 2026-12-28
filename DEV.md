@@ -32,8 +32,9 @@ Module ownership:
 
 | Module | Owns |
 |---|---|
-| `router/RouterContext.ts` (`RouterStore`) | URL state, history stack, popstate, redirects, guards/prompt hooks, the `go()`/`navigate()` singleton, app base-path translation (`toInternal`/`toExternal`) |
+| `router/RouterContext.ts` (`RouterStore`) | URL state, history stack, popstate, redirects, guards, the `go()`/`navigate()` singleton, app base-path translation (`toInternal`/`toExternal`) |
 | `router/RouteRegistry.ts` | route map validation, parent inference, matching, following `redirect` |
+| `router/unsaved.ts` (`UnsavedChanges`) | what is unsaved, whether a navigation would lose it, the held question behind `confirmLeave` |
 | `router/links.ts` | everything the user activates: `useLink`, `useBackLink`, `link()`; `Link` is built on it |
 | `components/RouterView.tsx` | route rendering, per-route boundaries, transitions (`startTransition` over mirrored state), loading/error fallback chain |
 | `workspaces/WorkspaceManager.ts` | workspace lifecycle, auth evaluation, **URL construction** (`buildUrl`), origins, channels, persistence |
@@ -222,10 +223,10 @@ Module ownership:
   "every key survives". When touching these types, check *why* each
   `@ts-expect-error` line fails too: with a collapsed map they all fail, for
   the wrong reason.
-- **Redirects are followed first** — in `navigate()`, before the prompt,
-  events and guard, so all three only ever hear of the route that will
-  render; on popstate, after the prompt (the user is leaving either way); and
-  at launch in `evaluateInitialRoute()`, where the target is *adopted* in
+- **Redirects are followed first** — in `navigate()` and on
+  popstate, before the unsaved-changes question, events and guard, so all of
+  them only ever hear of the route that will render, and the question names
+  the real destination; and at launch in `evaluateInitialRoute()`, where the target is *adopted* in
   place, so its guard gets the launch route's treatment. Workspace URLs are
   exempt, or a `"/*"` redirect would catch them. A redirect is never a parent:
   it has no outlet, so `/settings` may redirect to `/settings/profile`.
@@ -295,27 +296,57 @@ Module ownership:
   stays optimistic — it sets `path` from `peekBack()` before the browser's
   popstate arrives — and the echoing popstate then reads the same index, so
   the two agree rather than double-applying. Every `replaceState` must carry
-  the stamp over, `setSearchParams` included: an entry that lost it reads as
-  the start of the session. A reload reseeds the stack at 0 while the browser
+  the stamp over: an entry that lost it reads as the start of the session.
+  Use `writeEntry()`, or `relabelEntry()` from outside the store; a swipe
+  used to wipe it by writing `null` (fixed 2026-12-28). A reload reseeds the stack at 0 while the browser
   keeps its older entries, so `moveTo` drops the record when the path it
   arrives on is not the one recorded there; `peekBackUrl()` then answers
   "unknown" and `useBackLink` shows its fallback rather than a wrong page.
-- **Every exit from a route consults `onPrompt`** — `navigate()`, `back()` and
-  `handlePopState`. The popstate arm is the
-  awkward one: the event fires *after* the URL has moved, so a refusal is
-  undone by re-pushing the entry the user tried to leave, rebuilt from
-  `state.path` + `state.searchParams` (nothing has mutated them yet). Two
-  exemptions are deliberate, not oversights — leaving a workspace URL
-  (workspace navigation is prompt-exempt everywhere, and `state.path` holds
-  the retained *route* path there, not what was in the address bar), and
-  query-only changes, matching `setSearchParams` (both sides of that
-  comparison are pathnames — see the invariant below).
-  `back()` does not double-prompt: it sets `state.path` synchronously, so the
-  browser's echoing popstate sees an unchanged path and falls through — the
-  same `isRouteChange` test also stops it re-running the guard.
-  Order inside the handler is load-bearing: workspace check → prompt → guard →
-  commit. The prompt is the user's decision and comes first; a guard that
-  refuses after the user already confirmed would waste the confirmation.
+- **Leaving asks, and only leaving** — `navigate()`, `back()` and
+  `handlePopState` all go through `UnsavedChanges.ask()`. A report belongs to
+  a route key plus the path it was rendered for (`RouteScopeContext`,
+  `RenderedPathContext`), and is lost when that key drops out of the target's
+  matched chain, when that route's own params change, or, for an `index`,
+  when a child takes its place. So query changes, siblings under a dirty
+  layout, and a workspace over (or uncovering) the current route never ask,
+  with no exemption written anywhere. Leaving a workspace for a route *other*
+  than the covered one does ask: the covered page goes with it.
+  - **Order: redirects → question → `onBeforeNavigate` → guard → commit.** The
+    user's decision comes first, and holds for the whole journey: a guard's
+    redirect passes `isAgreed`, so nobody is asked twice.
+  - **A page already left is not asked about again** (`hasBeenLeft`). It can
+    still be on screen, and dirty, while the next lazy route loads.
+  - **`back()` does not ask twice:** it sets `state.path` synchronously, so
+    the echoing popstate sees an unchanged path and falls through, which also
+    keeps it from re-running the guard. When the entry behind is unknown (kept
+    across a reload) nothing can be set, so the popstate asks instead, unless
+    `mayLeaveAnywhere()` already said yes.
+  - **What the app does during a save is part of the save.** A `save` that
+    closes the page itself navigates while the question is open; that
+    navigation goes through and the held one is dropped. The browser's Back
+    during a save is the user's, and is refused.
+  - **`markSaved()` lasts until the next dirty render**, which is why
+    `useDirty` reports in an effect without a dependency list. Apps save and
+    leave in one handler (Planner's three editors do), before React has
+    rendered `isDirty` as false.
+  - **The dialog renders in `RouterView`**, not in `AppProvider`, so it sees
+    the contexts apps put between the two. No `RouterView`, no dialog: the
+    native `confirm()` asks, rather than a navigation hanging unanswered.
+- **A refused popstate is undone by walking back, not by re-pushing.** The
+  event fires after the URL has moved. `history.go()` to the entry we were on
+  keeps the forward entries and the app's `state`; re-pushing (until
+  2026-12-28) destroyed both. It needs the distance, which the index above
+  cannot give because workspace entries share one, so entries also carry
+  `__mksRouterPosition`: a step count along a `line` of consecutive entries
+  the router wrote. A foreign entry (a `#fragment` link, another script)
+  starts a new line; distances across lines are unknown, and only then is the
+  entry pushed again. Three things follow:
+  - The undo causes a popstate of its own, recognised by its position being
+    the one the router never left. It must return before anything else runs.
+  - Never `go(0)`: it reloads the page. A guard verdict that arrives after the
+    user moved on has nothing to undo.
+  - The launch entry is stamped in the constructor; it is the one entry the
+    router shows without having written it.
 - **`RouterStore` lives in a ref but is destroyed in an effect cleanup** — so
   `destroy()` must stay reversible (`attach()` re-registers popstate) or
   StrictMode's simulated unmount permanently deafens the router. Regression
@@ -390,13 +421,14 @@ Module ownership:
 Design agreed before code, per house rules. Delete each entry when it ships;
 move any surviving invariants up into the sections above.
 
-**Declarative navigation, phases 2–4** —
-[docs/DECLARATIVE_NAVIGATION.md](docs/DECLARATIVE_NAVIGATION.md): unsaved
-changes, exits, conditions. Phase 1 (links, redirects, typed queries) has
-shipped; each remaining phase starts by settling its open questions.
+**Declarative navigation, phases 3–4** —
+[docs/DECLARATIVE_NAVIGATION.md](docs/DECLARATIVE_NAVIGATION.md): exits and
+conditions. Links, redirects, typed queries (phase 1) and unsaved changes
+(phase 2) have shipped; each remaining phase starts by settling its open
+questions.
 
-`navigate()` and `useNavigation().navigate` are deprecated, to be removed
-before 1.0.
+`navigate()`, `useNavigation().navigate` and `usePrompt` are deprecated, to be
+removed before 1.0.
 
 ## Known quirks / gaps (candidates for future work)
 
@@ -407,8 +439,6 @@ before 1.0.
   the precise one.
 - `onNavigate` for `back()` reports `from` equal to `to` — the state is
   updated before the event reads it.
-- A guard that redirects asks an active `usePrompt` twice, once per hop.
-  Phase 2 replaces the prompt mechanism.
 - `open()` requires `title` at the type level even when the template declares
   `defaultTitle`, so `defaultTitle` is effectively dead.
 - `WorkspaceTemplate.defaultTitle`'s callback param isn't contextually inferred

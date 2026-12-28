@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useSyncExternalStore } from "react";
-import { RenderedPathContext, useRouterStore } from "../router/context";
+import { RenderedPathContext, RouteScopeContext, useRouterStore } from "../router/context";
 import { useRouteRegistry } from "../router/registryContext";
 import { useAppConfig } from "../provider/context";
 import { matchPathPrefix } from "../router/matcher";
@@ -17,7 +17,43 @@ export interface RouterViewProps {
 
 // ─── RouterView ───────────────────────────────────────────────────────────────
 
-export function RouterView({
+export function RouterView(props: RouterViewProps): React.ReactElement {
+  return (
+    <>
+      <MatchedRoutes {...props} />
+      <LeaveDialogHost />
+    </>
+  );
+}
+
+// ─── LeaveDialogHost ──────────────────────────────────────────────────────────
+
+/**
+ * Shows the app's `confirmLeave` dialog while a navigation is held. It lives
+ * here rather than in AppProvider so that the dialog sees the contexts (theme,
+ * translations) the app wraps around its routes.
+ */
+function LeaveDialogHost(): React.ReactElement | null {
+  const { unsaved } = useRouterStore();
+  const [host] = useState(() => ({}));
+  useEffect(() => unsaved.attachHost(host), [unsaved, host]);
+  const question = useSyncExternalStore(
+    unsaved.subscribe,
+    unsaved.getQuestion,
+    unsaved.getQuestion,
+  );
+  if (question === null || question.host !== host) return null;
+  // A lazy dialog must not suspend the page that holds the unsaved work.
+  return (
+    <Suspense fallback={null}>
+      <question.Dialog {...question.props} />
+    </Suspense>
+  );
+}
+
+// ─── MatchedRoutes ────────────────────────────────────────────────────────────
+
+function MatchedRoutes({
   fallback,
   scrollRestoration = "top",
 }: RouterViewProps): React.ReactElement {
@@ -192,7 +228,11 @@ export function RouterView({
     let resolvedOutlet: React.ReactNode = capturedOutlet;
     if (isExactParent && def.index) {
       const IndexComponent = def.index;
-      resolvedOutlet = <IndexComponent />;
+      resolvedOutlet = (
+        <RouteScopeContext.Provider value={{ key, isIndex: true }}>
+          <IndexComponent />
+        </RouteScopeContext.Provider>
+      );
     }
 
     const element = def.query ? (
@@ -220,7 +260,9 @@ export function RouterView({
         {...(def.error !== undefined ? { error: def.error } : {})}
         {...(defaultError !== undefined ? { defaultError } : {})}
       >
-        {element}
+        <RouteScopeContext.Provider value={{ key, isIndex: false }}>
+          {element}
+        </RouteScopeContext.Provider>
       </RouteBoundary>
     );
   }

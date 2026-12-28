@@ -6,7 +6,6 @@ import {
   notFound,
   useNavigation,
   useParams,
-  usePrompt,
   useQueryState,
   useRoute,
   useSearchParams,
@@ -294,26 +293,6 @@ export function QueryPlayground() {
       <p className="muted">
         Raw query string: <code>?{searchParams.toString() || "(empty)"}</code>
       </p>
-    </div>
-  );
-}
-
-// ─── usePrompt ────────────────────────────────────────────────────────────────
-
-export function DirtyForm() {
-  const [value, setValue] = useState("");
-  const isDirty = value.length > 0;
-
-  usePrompt("You have unsaved changes. Leave?", isDirty);
-
-  return (
-    <div className="card">
-      <h2>usePrompt</h2>
-      <p>Type something, then try navigating away — you'll be asked to confirm.</p>
-      <div className="row">
-        <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Unsaved draft…" />
-        <button onClick={() => setValue("")}>Save (clear dirty state)</button>
-      </div>
     </div>
   );
 }

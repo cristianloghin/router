@@ -14,6 +14,7 @@ import {
 import { routes } from "./routes";
 import { workspaces } from "./workspaces";
 import { NotFoundPage } from "./pages";
+import { UnsavedChangesDialog } from "./drafts";
 import { WorkspacePanel, PingButton } from "./WorkspacePanel";
 import { authStore, useAuth } from "./authStore";
 import { bus } from "./bus";
@@ -40,6 +41,7 @@ const config: AppConfig = {
     isAuthenticated: () => authStore.loggedIn,
   },
   defaultLoading: <div className="card">Loading… (defaultLoading)</div>,
+  confirmLeave: UnsavedChangesDialog,
   onNavigate: (event) => {
     console.log("[playground] onNavigate", event);
   },
@@ -222,7 +224,7 @@ function NavMenu() {
       <section>
         <h4>State</h4>
         <Link to="/query" activeClassName="active">useQueryState</Link>
-        <Link to="/prompt" activeClassName="active">usePrompt</Link>
+        <Link to="/drafts/:id" params={{ id: "1" }} activeClassName="active">useDirty</Link>
         <Link to="/meta" activeClassName="active">useMeta</Link>
       </section>
     </nav>

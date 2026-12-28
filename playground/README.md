@@ -15,8 +15,10 @@ What's wired up:
   loading fallback, per-route error boundary, guard with redirect, `notFound()`
 - **Declarative navigation** (`src/cameras.tsx`) — rows and cards that are
   links, a Back link, a redirect, a typed `query` prop, `go(link(…))`
+- **Unsaved changes** (`src/drafts.tsx`) — `useDirty` with a save that can
+  refuse, and an app-owned `confirmLeave` dialog
 - **Hooks** — `useNavigation`, `useLocation`, `useRoute`, `useParams`,
-  `useSearchParams`, `useQueryState`, `useMeta`, `usePrompt`
+  `useSearchParams`, `useQueryState`, `useMeta`
 - **Typed API** — routes and workspaces are registered via the `Register`
   interface (see `src/App.tsx`), so `Link`, `useLink`, `useParams`, and
   `open()` are all key/param checked

@@ -25,6 +25,7 @@ import type {
   NavigationEvent,
   NavigationContext,
 } from "../router/types";
+import type { ConfirmLeaveProps } from "../router/unsaved";
 import type {
   WorkspaceTemplateMap,
   WorkspaceAdapter,
@@ -57,6 +58,12 @@ export interface AppConfig {
     isAuthenticated: () => boolean | Promise<boolean>;
     onCredentialAttempt?: (input: CredentialInput, workspaceId: string) => void;
   };
+  /**
+   * The dialog shown before leaving a page with unsaved changes (see
+   * `useDirty`), for routes that don't declare their own. Default: the
+   * browser's `confirm()`.
+   */
+  confirmLeave?: React.ComponentType<ConfirmLeaveProps>;
   onBeforeNavigate?: (event: NavigationEvent & { cancel: () => void }) => void;
   onNavigate?: (event: NavigationEvent) => void;
   components?: {
@@ -217,6 +224,7 @@ export function AppProvider<
     const manager = managerRef.current;
     const routeMap = routes as unknown as RouteMap;
     store.resolveRedirect = (path) => registry.resolveRedirect(path);
+    store.unsaved.matchChain = (path) => registry.getMatchChain(path);
     store.routeGuard = (path: string) => {
       const chain = registry.getMatchChain(path);
       const guarded = chain.flatMap((key) => {
@@ -279,6 +287,8 @@ export function AppProvider<
   } else {
     delete store.onNavigate;
   }
+  store.unsaved.dialogFor = (routeKey) =>
+    registryRef.current!.findConfirmLeave(routeKey) ?? config.confirmLeave;
 
   useEffect(() => {
     // Re-attach the popstate listener: under StrictMode the mount→unmount→
