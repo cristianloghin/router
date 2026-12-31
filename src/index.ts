@@ -9,10 +9,13 @@ export {
   useSearchParams,
   useQueryState,
   useMeta,
+  useDirty,
   usePrompt,
 } from "./router/hooks";
+export { link, useLink, useBackLink } from "./router/links";
+export { defineQuery } from "./utils/params";
 export { notFound } from "./utils/notFound";
-export { navigate } from "./router/RouterContext";
+export { go, navigate } from "./router/RouterContext";
 
 // ─── Workspaces ───────────────────────────────────────────────────────────────
 
@@ -42,6 +45,8 @@ export { useWorkspaceContainer } from "./components/containers/containerContext"
 
 export type {
   RouteDefinition,
+  RedirectDefinition,
+  RouteProps,
   RouteComponentProps,
   RouteErrorProps,
   RouteMap,
@@ -52,8 +57,14 @@ export type {
   Register,
   RegisteredRoutes,
   RoutePath,
+  StaticRoutePath,
   ExtractParams,
+  LinkValue,
+  LinkOptions,
 } from "./router/types";
+export type { LinkElementProps } from "./router/links";
+export type { ConfirmLeaveProps, SaveUnsaved } from "./router/unsaved";
+export type { UseDirtyOptions } from "./router/hooks";
 
 export type {
   WorkspaceTemplate,

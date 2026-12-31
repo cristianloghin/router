@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { AppProvider } from "../provider/AppProvider";
 import { RouterView } from "../components/RouterView";
 import { defineRoutes } from "../router/RouteRegistry";
+import type { RawRouteMap } from "../router/types";
 import { defineWorkspaces } from "../workspaces/defineWorkspaces";
 import { useNavigation } from "../router/hooks";
 
@@ -113,7 +114,7 @@ const settingsRoutes = defineRoutes({
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function makeApp(routes: ReturnType<typeof defineRoutes>, path = "/settings") {
+function makeApp(routes: RawRouteMap, path = "/settings") {
   window.history.replaceState(null, "", path);
   return render(
     <AppProvider routes={routes} workspaces={emptyWorkspaces} config={{}}>

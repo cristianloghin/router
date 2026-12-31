@@ -1,5 +1,16 @@
-import { buildPath, matchPath, pathnameOf } from "./matcher";
-import { HistoryStack, withHistoryIndex, readHistoryIndex } from "./history";
+import { buildPath, buildTarget, matchPath, pathnameOf } from "./matcher";
+import { isDevelopment } from "../utils/env";
+import {
+  HISTORY_POSITION_KEY,
+  HistoryStack,
+  nextHistoryPosition,
+  readHistoryIndex,
+  readHistoryPosition,
+  stepsBetween,
+  withHistoryIndex,
+  type HistoryPosition,
+} from "./history";
+import { UnsavedChanges } from "./unsaved";
 import { normalizeBasePath, toInternal, toExternal } from "./basePath";
 import type {
   NavigateOptions,
@@ -7,6 +18,7 @@ import type {
   NavigationType,
   RoutePath,
   NavigateArgs,
+  LinkValue,
 } from "./types";
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -62,15 +74,28 @@ export class RouterStore {
     event: NavigationEvent & { cancel: () => void },
   ) => void;
   onNavigate?: (event: NavigationEvent) => void;
-  onPrompt?: (message: string) => boolean;
   /**
    * Route guard evaluator, wired by AppProvider from route definitions.
    * Returns true to allow, false to block, a string to redirect.
    */
   routeGuard?: (path: string) => boolean | string | Promise<boolean | string>;
+  /**
+   * Redirect resolver, wired by AppProvider from the route registry. Returns
+   * where a path leads once every `redirect` on the way is followed — the
+   * path itself when it is not a redirect — or null when it leads nowhere
+   * (a redirect cycle).
+   */
+  resolveRedirect?: (path: string) => string | null;
+
+  /** What would be lost by leaving, and the question about it. */
+  readonly unsaved = new UnsavedChanges(() => this.state.path);
 
   private previousPath: string | null = null;
   private attached = false;
+  /** Where the entry the router is showing sits in the browser's history. */
+  private position: HistoryPosition | null;
+  /** The next route change by popstate has been agreed to already. */
+  private isTraversalAgreed = false;
 
   constructor(
     initialMeta: Record<string, unknown> = {},
@@ -96,7 +121,15 @@ export class RouterStore {
       inWorkspace,
       initialGuard: "resolved",
     };
-    this.historyStack.seed(this.state.path);
+    this.historyStack.seed(this.state.path, inWorkspace ? "" : loc.search);
+
+    // The launch entry gets its position now: it is the one entry the router
+    // shows without having written it, and backing into it must be undoable.
+    this.position = nextHistoryPosition("replace");
+    window.history.replaceState(
+      { ...(window.history.state as object | null), [HISTORY_POSITION_KEY]: this.position },
+      "",
+    );
 
     this.handlePopState = this.handlePopState.bind(this);
     this.attach();
@@ -137,25 +170,59 @@ export class RouterStore {
     to: string,
     options: NavigateOptions = {},
     type: NavigationType = "push",
+    // Set when leaving the current page has been settled: the user agreed on
+    // an earlier hop, or the caller is what decided to leave.
+    isAgreed = false,
   ): void {
     const { replace = false, state, params } = options;
-    // `resolvedPath` is the full target — it may carry a query string, and it
-    // is what reaches the address bar. `routePath` is its pathname half, which
-    // is what the router *matches* on: guards, the workspace test, navigation
-    // events and `state.path` all take the query-free form.
-    const resolvedPath = params ? buildPath(to, params) : to;
+    // The full target — it may carry a query string, and it is what reaches
+    // the address bar. Its pathname half is what the router *matches* on.
+    const requestedPath = params ? buildPath(to, params) : to;
+    const isWorkspace = this.isWorkspacePath(pathnameOf(requestedPath));
+    // Redirects are followed before anything else sees the target, so the
+    // user is asked once, and events and guards get the route that will
+    // render. Never for workspace URLs: a "/*" redirect must not catch them.
+    const resolvedPath = isWorkspace ? requestedPath : this.followRedirects(requestedPath);
+    if (resolvedPath === null) return;
+
+    const enter = () => this.enter(resolvedPath, isWorkspace, replace, state, type);
+    // A workspace covers the current route; nothing is left.
+    if (isAgreed || isWorkspace) {
+      enter();
+      return;
+    }
+
+    // The workspace is closed by the time this runs, so staying cannot mean
+    // staying on its URL: it means back to the route it covered.
+    const stay = type === "workspace-close"
+      ? () => this.commitNavigation(this.state.path, true, state, type, type)
+      : undefined;
+    const verdict = this.unsaved.ask({
+      from: this.state.path,
+      to: pathnameOf(resolvedPath),
+      url: resolvedPath,
+      by: "app",
+      leave: enter,
+      stay,
+    });
+    if (verdict === "leave") enter();
+    else if (verdict === "stay") stay?.();
+  }
+
+  /** Everything after the decision to leave: events, the guard, the commit. */
+  private enter(
+    resolvedPath: string,
+    isWorkspace: boolean,
+    replace: boolean,
+    state: Record<string, unknown> | undefined,
+    type: NavigationType,
+  ): void {
+    // Guards, navigation events and `state.path` all take the query-free form.
     const routePath = pathnameOf(resolvedPath);
-    const isWorkspace = this.isWorkspacePath(routePath);
     // Spec §3: for workspace navigations, NavigationEvent.to is the origin
     // route (the router's retained path), never the workspace URL.
     const eventTo = isWorkspace ? this.state.path : routePath;
     const eventType: NavigationType = type === "push" && replace ? "replace" : type;
-
-    // Prompt guard
-    if (this.onPrompt) {
-      // onPrompt returns true if navigation is allowed
-      if (!this.onPrompt("")) return;
-    }
 
     // Before-navigate lifecycle
     if (this.onBeforeNavigate) {
@@ -176,12 +243,7 @@ export class RouterStore {
       // index rather than advancing: spec §4.13 requires canGoBack to read the
       // same before a workspace opens and after it closes, and the router's
       // path is retained across both.
-      const wsState = withHistoryIndex(state, this.historyStack.currentIndex);
-      if (replace) {
-        window.history.replaceState(wsState, "", this.toExternal(resolvedPath));
-      } else {
-        window.history.pushState(wsState, "", this.toExternal(resolvedPath));
-      }
+      this.writeEntry(replace ? "replace" : "push", resolvedPath, state);
       // Don't update router path state — workspace URL is transparent to the
       // router. Only the inWorkspace flag flips.
       this.setState({ inWorkspace: true });
@@ -200,7 +262,7 @@ export class RouterStore {
       }
       if (verdict === false) return;
       if (typeof verdict === "string") {
-        this.navigate(verdict, { replace }, type);
+        this.navigate(verdict, { replace }, type, true);
         return;
       }
       if (verdict instanceof Promise) {
@@ -208,7 +270,7 @@ export class RouterStore {
           (v) => {
             if (v === false) return;
             if (typeof v === "string") {
-              this.navigate(v, { replace }, type);
+              this.navigate(v, { replace }, type, true);
               return;
             }
             this.commitNavigation(resolvedPath, replace, state, type, eventType);
@@ -224,14 +286,44 @@ export class RouterStore {
     this.commitNavigation(resolvedPath, replace, state, type, eventType);
   }
 
+  /** Writes a history entry, stamped with the router's cursor and position. */
+  private writeEntry(
+    mode: "push" | "replace",
+    path: string,
+    state?: Record<string, unknown>,
+  ): void {
+    this.position = nextHistoryPosition(mode);
+    const stamped = {
+      ...withHistoryIndex(state, this.historyStack.currentIndex),
+      [HISTORY_POSITION_KEY]: this.position,
+    };
+    const url = this.toExternal(path);
+    if (mode === "push") window.history.pushState(stamped, "", url);
+    else window.history.replaceState(stamped, "", url);
+  }
+
   /**
-   * Runs the route guard against the path the store was constructed with.
+   * Shows another path in the current entry without navigating — the swipe
+   * container following the page in view.
+   */
+  relabelEntry(path: string): void {
+    this.writeEntry("replace", path);
+  }
+
+  private followRedirects(path: string): string | null {
+    return this.resolveRedirect ? this.resolveRedirect(path) : path;
+  }
+
+  /**
+   * Follows redirects from, then runs the route guard against, the path the
+   * store was constructed with.
    *
-   * The constructor cannot do this itself: `routeGuard` is wired by
-   * AppProvider *after* `new RouterStore(...)` returns, so at construction
-   * time there is no guard to consult. AppProvider calls this synchronously
-   * once wiring is done — before `RouterView` first renders — so a guarded
-   * route never gets a frame on screen ahead of its verdict.
+   * The constructor cannot do this itself: both are wired by AppProvider
+   * *after* `new RouterStore(...)` returns, so at construction time there is
+   * nothing to consult. AppProvider calls this synchronously once wiring is
+   * done — before `RouterView` first renders — so a guarded route never gets
+   * a frame on screen ahead of its verdict, and a redirecting one never
+   * renders at all.
    *
    * Idempotent-ish by construction: AppProvider only initialises the store
    * once, so this runs once per store.
@@ -239,7 +331,22 @@ export class RouterStore {
   evaluateInitialRoute(): void {
     // Workspace URLs are transparent to the router — there is no route match
     // to guard, and `state.path` holds the retained route, not the URL.
-    if (!this.routeGuard || this.state.inWorkspace) return;
+    if (this.state.inWorkspace) return;
+
+    const launchPath = this.state.path;
+    const target = this.followRedirects(launchPath);
+    if (target === null) {
+      // A redirect cycle: there is no route to show. Stay on the loading
+      // state, as for a guard cycle; the registry has reported it.
+      this.setState({ initialGuard: "pending" });
+      return;
+    }
+    // Adopted in place rather than navigated to: nothing has rendered, so
+    // there is no page to leave, and the target's own guard then gets the
+    // launch route's treatment (loading, or the fallback) if it says no.
+    if (target !== launchPath) this.adoptLaunchPath(target);
+
+    if (!this.routeGuard) return;
 
     let verdict: boolean | string | Promise<boolean | string>;
     try {
@@ -249,6 +356,14 @@ export class RouterStore {
       return;
     }
     this.settleInitialGuard(verdict);
+  }
+
+  /** Makes `target` the entry the app was launched on. */
+  private adoptLaunchPath(target: string): void {
+    const path = pathnameOf(target);
+    window.history.replaceState(window.history.state, "", this.toExternal(target));
+    this.historyStack.seed(path, window.location.search);
+    this.setState({ path, searchParams: new URLSearchParams(window.location.search) });
   }
 
   /**
@@ -306,14 +421,17 @@ export class RouterStore {
     // bypassing the session stack entirely (spec §4.13) — canGoBack reflects
     // the same state it had before the workspace was opened.
     if (type === "workspace-close") {
+      // The workspace remembers its origin as a path. When that is the route
+      // it was covering, the route gets back the query it had: closing what
+      // lay on top must not reset the page beneath.
+      const covered = this.historyStack.current;
+      const url =
+        resolvedPath === covered?.path ? resolvedPath + covered.search : resolvedPath;
       // Relabels the entry in place — same index, same depth, so canGoBack is
       // untouched (spec §4.13).
       this.historyStack.replace(routePath);
-      window.history.replaceState(
-        withHistoryIndex(state, this.historyStack.currentIndex),
-        "",
-        this.toExternal(resolvedPath),
-      );
+      this.writeEntry("replace", url, state);
+      this.historyStack.setSearch(window.location.search);
       this.previousPath = routePath;
       this.setState({
         path: routePath,
@@ -331,21 +449,14 @@ export class RouterStore {
     // browser labels the entry you are on, not the one you came from.
     if (replace) {
       this.historyStack.replace(routePath);
-      window.history.replaceState(
-        withHistoryIndex(state, this.historyStack.currentIndex),
-        "",
-        this.toExternal(resolvedPath),
-      );
+      this.writeEntry("replace", resolvedPath, state);
     } else {
       this.historyStack.push(routePath);
-      window.history.pushState(
-        withHistoryIndex(state, this.historyStack.currentIndex),
-        "",
-        this.toExternal(resolvedPath),
-      );
+      this.writeEntry("push", resolvedPath, state);
     }
 
     const newSearch = new URLSearchParams(window.location.search);
+    this.historyStack.setSearch(window.location.search);
     this.previousPath = routePath;
 
     // Reaching a commit means a guard let this navigation through, so whatever
@@ -363,18 +474,49 @@ export class RouterStore {
 
   back(): void {
     if (!this.historyStack.canGoBack) return;
-    if (this.onPrompt && !this.onPrompt("")) return;
     const prev = this.historyStack.peekBack();
-    window.history.back();
-    this.historyStack.moveTo(this.historyStack.currentIndex - 1);
-    if (prev !== undefined) {
+    // Off the stack, not the address bar: history.back() is asynchronous, so
+    // the bar still shows the query of the page being left.
+    const prevSearch = this.historyStack.peekBackSearch();
+    if (prev === undefined) {
+      // An entry kept across a reload: what it holds is only known on
+      // arrival, so the popstate asks and commits.
+      this.isTraversalAgreed = this.unsaved.mayLeaveAnywhere();
+      window.history.back();
+      return;
+    }
+
+    const from = this.state.path;
+    const goBack = () => {
+      this.isTraversalAgreed = true;
+      window.history.back();
+      this.historyStack.moveTo(this.historyStack.currentIndex - 1);
       this.setState({
         path: prev,
-        searchParams: new URLSearchParams(window.location.search),
+        searchParams: new URLSearchParams(prevSearch),
         canGoBack: this.historyStack.canGoBack,
       });
-      this.onNavigate?.({ from: this.state.path, to: prev, type: "back" });
-    }
+      this.onNavigate?.({ from, to: prev, type: "back" });
+    };
+    const verdict = this.unsaved.ask({
+      from,
+      to: prev,
+      url: prev + prevSearch,
+      by: "app",
+      leave: goBack,
+    });
+    if (verdict === "leave") goBack();
+  }
+
+  /**
+   * Internal URL of the entry `back()` returns to: null when there is none,
+   * undefined when there is one but the router cannot name it (the browser
+   * kept it across a reload).
+   */
+  peekBackUrl(): string | null | undefined {
+    if (!this.historyStack.canGoBack) return null;
+    const path = this.historyStack.peekBack();
+    return path === undefined ? undefined : path + this.historyStack.peekBackSearch();
   }
 
   setSearchParams(next: URLSearchParams): void {
@@ -385,7 +527,16 @@ export class RouterStore {
     // toExternal(this.state.path) — while a workspace URL is current,
     // state.path holds the retained *route* path, and that would clobber the
     // address bar off the workspace.
-    window.history.replaceState(null, "", search ? `?${search}` : window.location.pathname);
+    //
+    // The entry keeps its state: it is the same entry, and dropping the
+    // router's index from it made a later browser-back read as the start of
+    // the session.
+    window.history.replaceState(
+      window.history.state,
+      "",
+      search ? `?${search}` : window.location.pathname,
+    );
+    if (!this.state.inWorkspace) this.historyStack.setSearch(window.location.search);
     this.setState({ searchParams: next });
   }
 
@@ -432,35 +583,57 @@ export class RouterStore {
 
   private handlePopState(): void {
     const loc = window.location;
+    const arrived = readHistoryPosition();
+    // Our own undoTraversal() coming home. The router never left this entry.
+    if (stepsBetween(this.position, arrived) === 0) return;
+
+    const isAgreed = this.isTraversalAgreed;
+    this.isTraversalAgreed = false;
+
     const internalPath = this.toInternal(loc.pathname);
     if (this.isWorkspacePath(internalPath)) {
+      this.position = arrived;
       this.setState({ inWorkspace: true });
       return;
     }
 
-    // Prompt guard. In an installed PWA the back affordance *is* the
-    // browser's (Android hardware back, iOS edge-swipe), so popstate has to
-    // honour `usePrompt` exactly as `navigate()` and `back()` do — otherwise
-    // it is a silent data-loss path around the API that exists to prevent it.
-    //
-    // popstate fires *after* the URL has already moved, so a refusal is undone
-    // by re-pushing the entry the user tried to leave. `state.path` +
-    // `state.searchParams` still describe it: nothing below this point has run.
-    //
-    // Two exemptions, both deliberate:
-    //  - leaving a workspace URL (`inWorkspace`) — workspace navigation is
-    //    prompt-exempt by design (see the swipe adapter's scroll->URL sync),
-    //    and `state.path` holds the retained *route* path there, not the
-    //    workspace URL that was in the address bar.
-    //  - query-only changes — the route stays mounted, so there is nothing to
-    //    lose; the same rule `setSearchParams` already follows.
     // A popstate that lands on the path already showing is not a route change:
-    // it is a query-only move, or the browser echoing our own back(). Neither
-    // re-prompts and neither re-guards — only the search params move.
-    const isRouteChange = !this.state.inWorkspace && internalPath !== this.state.path;
+    // it is a query-only move, the browser echoing our own back(), or a
+    // workspace uncovering its route. None of them asks or re-guards — only
+    // the search params move.
+    if (internalPath === this.state.path) {
+      this.commitPopState();
+      return;
+    }
 
-    if (this.onPrompt && isRouteChange && !this.onPrompt("")) {
-      this.restoreCurrentUrl();
+    // An entry can predate the redirect on it — history outlives a deploy.
+    const target = this.followRedirects(internalPath);
+    if (target === null) {
+      this.undoTraversal();
+      return;
+    }
+
+    // In an installed PWA the back affordance *is* the browser's (Android
+    // hardware back, iOS edge-swipe), so popstate asks exactly as navigate()
+    // and back() do. It fires after the URL has already moved: staying means
+    // undoing the move, and leaving after a dialog means repeating it.
+    if (!isAgreed) {
+      let redoTraversal = (): void => {};
+      const verdict = this.unsaved.ask({
+        from: this.state.path,
+        to: pathnameOf(target),
+        url: target === internalPath ? target + loc.search : target,
+        by: "browser",
+        leave: () => redoTraversal(),
+      });
+      if (verdict !== "leave") {
+        redoTraversal = this.undoTraversal();
+        return;
+      }
+    }
+
+    if (target !== internalPath) {
+      this.redirectFromPopState(target);
       return;
     }
 
@@ -468,17 +641,17 @@ export class RouterStore {
     // here, so a pending verdict needs no render state: the commit is simply
     // withheld and the current route stays visible, exactly as it does while
     // an async guard runs during navigate().
-    if (this.routeGuard && isRouteChange) {
+    if (this.routeGuard) {
       let verdict: boolean | string | Promise<boolean | string>;
       try {
         verdict = this.routeGuard(internalPath);
       } catch {
-        this.restoreCurrentUrl();
+        this.undoTraversal();
         return;
       }
 
       if (verdict === false) {
-        this.restoreCurrentUrl();
+        this.undoTraversal();
         return;
       }
       if (typeof verdict === "string") {
@@ -488,11 +661,11 @@ export class RouterStore {
       if (verdict instanceof Promise) {
         void verdict.then(
           (v) => {
-            if (v === false) { this.restoreCurrentUrl(); return; }
+            if (v === false) { this.undoTraversal(); return; }
             if (typeof v === "string") { this.redirectFromPopState(v); return; }
             this.commitPopState();
           },
-          () => { this.restoreCurrentUrl(); },
+          () => { this.undoTraversal(); },
         );
         return;
       }
@@ -506,9 +679,11 @@ export class RouterStore {
     const loc = window.location;
     // The arriving entry carries the position it was stamped with; an entry
     // with none predates the router and reads as the start of the session.
-    this.historyStack.moveTo(readHistoryIndex() ?? 0);
+    const path = this.toInternal(loc.pathname);
+    this.position = readHistoryPosition();
+    this.historyStack.moveTo(readHistoryIndex() ?? 0, { path, search: loc.search });
     this.setState({
-      path: this.toInternal(loc.pathname),
+      path,
       searchParams: new URLSearchParams(loc.search),
       canGoBack: this.historyStack.canGoBack,
       inWorkspace: false,
@@ -517,36 +692,68 @@ export class RouterStore {
   }
 
   /**
-   * Undoes a popstate the router refused. The event fires *after* the URL has
-   * moved, so the entry the user tried to leave is re-pushed — rebuilt from
-   * `state.path` + `state.searchParams`, which nothing has touched yet.
+   * Puts the address bar back on the entry the router is showing, after a
+   * popstate it did not follow. Returns how to make the same move again.
+   *
+   * Walking back leaves the history as it was, forward entries included. It
+   * is asynchronous, and the popstate it causes is recognised by position.
    */
-  private restoreCurrentUrl(): void {
-    const search = this.state.searchParams.toString();
-    window.history.pushState(
-      withHistoryIndex(null, this.historyStack.currentIndex),
-      "",
-      this.toExternal(this.state.path) + (search ? `?${search}` : ""),
-    );
+  private undoTraversal(): () => void {
+    const arrived = readHistoryPosition();
+    const steps = stepsBetween(arrived, this.position);
+    // A verdict that arrived after the user had moved on: nothing to undo,
+    // and go(0) would reload the page.
+    if (steps === 0) return () => {};
+    if (steps !== null) {
+      window.history.go(steps);
+      return () => {
+        // Measured again: the page may have added entries of its own since.
+        const distance = stepsBetween(this.position, arrived);
+        if (distance === null || distance === 0) return;
+        this.isTraversalAgreed = true;
+        window.history.go(distance);
+      };
+    }
+
+    // The distance is unknown (see HistoryPosition), so write the entry anew
+    // after the one that was refused. Rebuilt from `state.path`, which is the
+    // covered route if this left a workspace.
+    const search = this.state.inWorkspace
+      ? (this.historyStack.current?.search ?? "")
+      : withQuestionMark(this.state.searchParams.toString());
+    this.writeEntry("push", this.state.path + search);
+    if (this.state.inWorkspace) this.setState({ inWorkspace: false });
+    return () => {
+      this.isTraversalAgreed = true;
+      window.history.back();
+    };
   }
 
   /**
-   * A guard redirected a popstate. The address bar is showing the path the
-   * guard rejected, so the redirect replaces it rather than pushing — leaving
-   * a rejected entry in the history would make back/forward oscillate.
+   * A guard or a `redirect` moved a popstate on. The address bar is showing
+   * the path that did not render, so the redirect replaces it rather than
+   * pushing — leaving that entry in the history would make back/forward
+   * oscillate.
    */
   private redirectFromPopState(to: string): void {
-    this.navigate(to, { replace: true });
+    this.navigate(to, { replace: true }, "push", true);
   }
 
   // ─── Internal ─────────────────────────────────────────────────────────────────
 
   private setState(patch: Partial<RouterState>): void {
+    const hasMoved = patch.path !== undefined && patch.path !== this.state.path;
     this.state = { ...this.state, ...patch };
+    // Whether to leave a page is moot once it has been left some other way.
+    if (hasMoved) this.unsaved.drop();
     for (const listener of this.listeners) {
       listener();
     }
   }
+}
+
+function withQuestionMark(search: string): string {
+  return search ? `?${search}` : "";
 }
 
 // ─── Singleton navigate (imperative, outside React) ───────────────────────────
@@ -557,10 +764,35 @@ export function setActiveStore(store: RouterStore | null): void {
   _store = store;
 }
 
+/**
+ * Navigates to a link value — the escape hatch, for when nothing is clicked:
+ * a command palette, a target only known at runtime. Works outside React.
+ *
+ * ```ts
+ * go(link("/walls/:id", { params: { id } }));
+ * ```
+ */
+export function go(link: LinkValue): void {
+  if (!_store) {
+    if (isDevelopment()) {
+      console.error(
+        `[router] go() to "${link.to}" was ignored: no <AppProvider> is mounted yet.`,
+      );
+    }
+    return;
+  }
+  _store.navigate(buildTarget(link), {
+    ...(link.replace !== undefined ? { replace: link.replace } : {}),
+    ...(link.state !== undefined ? { state: link.state } : {}),
+  });
+}
+
+/** @deprecated Use `useLink` or `<Link>`, and `go(link(…))` where nothing is clicked. */
 export function navigate<TPath extends RoutePath>(
   to: TPath,
   ...args: NavigateArgs<TPath>
 ): void;
+/** @deprecated Use `go(link(…))`; a query goes in `search`. */
 export function navigate(to: string, options?: NavigateOptions): void;
 export function navigate(to: string, options?: NavigateOptions): void {
   _store?.navigate(to, options);

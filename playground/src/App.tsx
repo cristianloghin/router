@@ -14,6 +14,7 @@ import {
 import { routes } from "./routes";
 import { workspaces } from "./workspaces";
 import { NotFoundPage } from "./pages";
+import { UnsavedChangesDialog } from "./drafts";
 import { WorkspacePanel, PingButton } from "./WorkspacePanel";
 import { authStore, useAuth } from "./authStore";
 import { bus } from "./bus";
@@ -40,6 +41,7 @@ const config: AppConfig = {
     isAuthenticated: () => authStore.loggedIn,
   },
   defaultLoading: <div className="card">Loading… (defaultLoading)</div>,
+  confirmLeave: UnsavedChangesDialog,
   onNavigate: (event) => {
     console.log("[playground] onNavigate", event);
   },
@@ -185,7 +187,6 @@ function TopBar() {
 // `:param` segments. Active styling comes from Link's own activeClassName.
 
 function NavMenu() {
-  const { navigate } = useNavigation();
   return (
     <nav className="dev-nav">
       <section>
@@ -195,16 +196,10 @@ function NavMenu() {
         <Link to="/users/:id" params={{ id: "42" }} activeClassName="active">
           Params (/users/:id)
         </Link>
-        {/* Wildcard paths aren't route keys — use the untyped navigate overload */}
-        <a
-          href="/files/docs/readme.md"
-          onClick={(e) => {
-            e.preventDefault();
-            navigate("/files/docs/readme.md");
-          }}
-        >
+        <Link to="/files/*" params={{ "*": "docs/readme.md" }} activeClassName="active">
           Wildcard (/files/*)
-        </a>
+        </Link>
+        <Link to="/cameras" activeClassName="active">Declarative navigation</Link>
       </section>
 
       <section>
@@ -229,7 +224,7 @@ function NavMenu() {
       <section>
         <h4>State</h4>
         <Link to="/query" activeClassName="active">useQueryState</Link>
-        <Link to="/prompt" activeClassName="active">usePrompt</Link>
+        <Link to="/drafts/:id" params={{ id: "1" }} activeClassName="active">useDirty</Link>
         <Link to="/meta" activeClassName="active">useMeta</Link>
       </section>
     </nav>

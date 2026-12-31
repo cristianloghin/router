@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { matchPath, matchPathPrefix, buildPath, specificity, pathnameOf, decodeSegment } from "./matcher";
+import { matchPath, matchPathPrefix, buildPath, specificity, pathnameOf, decodeSegment, buildTarget } from "./matcher";
 
 // ─── matchPath — static paths ─────────────────────────────────────────────────
 
@@ -190,6 +190,37 @@ describe("buildPath: encoding", () => {
 
   it("still leaves an unsupplied param as its placeholder", () => {
     expect(buildPath("/users/:id", {})).toBe("/users/:id");
+  });
+});
+
+describe("buildPath: wildcard", () => {
+  it("fills a trailing * with segments, encoding each but not the separators", () => {
+    expect(buildPath("/files/*", { "*": "docs/read me?.md" })).toBe("/files/docs/read%20me%3F.md");
+    expect(buildPath("/:org/files/*", { org: "a/b", "*": "c" })).toBe("/a%2Fb/files/c");
+  });
+
+  it("round-trips through matchPath", () => {
+    const built = buildPath("/files/*", { "*": "a b/c#d" });
+    expect(matchPath("/files/*", built).params["*"]).toBe("a b/c#d");
+  });
+
+  it("is not confused by a param whose value is *", () => {
+    expect(buildPath("/tags/:tag", { tag: "*" })).toBe("/tags/*");
+    expect(buildPath("/files/*", {})).toBe("/files/*");
+  });
+});
+
+describe("buildTarget", () => {
+  it("combines params and search", () => {
+    expect(buildTarget({ to: "/walls/:id", params: { id: "7" }, search: { m: 1 } })).toBe("/walls/7?m=1");
+    expect(buildTarget({ to: "/walls" })).toBe("/walls");
+    expect(buildTarget({ to: "/walls", search: { m: undefined } })).toBe("/walls");
+  });
+
+  it("adds to a query already in the path, and keeps a fragment last", () => {
+    expect(buildTarget({ to: "/walls?a=1", search: { b: 2 } })).toBe("/walls?a=1&b=2");
+    expect(buildTarget({ to: "/walls#top", search: { b: 2 } })).toBe("/walls?b=2#top");
+    expect(buildTarget({ to: "/walls?a=1#top", search: { b: 2 } })).toBe("/walls?a=1&b=2#top");
   });
 });
 

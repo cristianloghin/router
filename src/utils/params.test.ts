@@ -1,6 +1,14 @@
 import { describe, it, expect, expectTypeOf } from "vitest";
 import type { InferQueryState } from "./params";
-import { serialize, deserialize, paramsToRecord, recordToParams } from "./params";
+import {
+  defineQuery,
+  deserialize,
+  paramsToRecord,
+  readQuery,
+  recordToParams,
+  searchToString,
+  serialize,
+} from "./params";
 
 // ─── Phase 7: Edge cases ──────────────────────────────────────────────────────
 
@@ -261,6 +269,36 @@ describe("deserialize: boolean strictness", () => {
  * param as present — the type said `string`, the value was `undefined`.
  * Compile-time assertions, enforced by `tsc --noEmit`.
  */
+describe("readQuery", () => {
+  const schema = defineQuery({
+    q: { type: "string" },
+    page: { type: "number", default: 1 },
+    day: { type: "string", default: () => "today" },
+    tags: { type: "string[]" },
+    ids: { type: "number[]", default: [] },
+  });
+
+  it("applies defaults, calls thunks, and omits absent keys", () => {
+    expect(readQuery(schema, new URLSearchParams("other=1"))).toEqual({ page: 1, day: "today", ids: [] });
+  });
+
+  it("tells an empty value from an absent one", () => {
+    expect(readQuery(schema, new URLSearchParams("q=&day=")).q).toBe("");
+    expect(readQuery(schema, new URLSearchParams("day=")).day).toBe("");
+  });
+
+  it("reads back what searchToString wrote", () => {
+    const search = { q: "a&b=c d", page: 3, day: "mon", tags: ["x", "y"], ids: [1, 2] };
+    expect(readQuery(schema, new URLSearchParams(searchToString(search)))).toEqual(search);
+  });
+});
+
+describe("searchToString", () => {
+  it("omits undefined and empty arrays, and keeps empty strings", () => {
+    expect(searchToString({ a: undefined, b: [], c: "" })).toBe("c=");
+  });
+});
+
 describe("InferQueryState", () => {
   it("makes a key with a default required", () => {
     type S = InferQueryState<{ page: { type: "number"; default: 1 } }>;

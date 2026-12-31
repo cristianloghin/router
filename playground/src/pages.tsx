@@ -1,17 +1,17 @@
 import React, { useState } from "react";
 import {
   Link,
+  go,
+  link,
   notFound,
   useNavigation,
   useParams,
-  usePrompt,
   useQueryState,
   useRoute,
   useSearchParams,
   useMeta,
   useLocation,
   useWorkspaceActions,
-  navigate as imperativeNavigate,
   type RouteComponentProps,
 } from "@mikrostack/router";
 
@@ -27,11 +27,8 @@ export function Home() {
         workspaces.
       </p>
       <div className="row">
-        <button onClick={() => imperativeNavigate("/users/:id", { params: { id: "42" } })}>
-          Imperative typed <code>navigate("/users/:id", …)</code>
-        </button>
-        <button onClick={() => imperativeNavigate("/users/7")}>
-          Untyped overload <code>navigate("/users/7")</code>
+        <button onClick={() => go(link("/users/:id", { params: { id: "42" } }))}>
+          Escape hatch: <code>go(link("/users/:id", …))</code>
         </button>
       </div>
     </div>
@@ -221,10 +218,10 @@ export function FileExplorer() {
         <code>params["*"]</code> = <code>{params["*"] || "(empty)"}</code>
       </p>
       <div className="row">
-        <button onClick={() => imperativeNavigate("/files/docs/readme.md")}>docs/readme.md</button>
-        <button onClick={() => imperativeNavigate("/files/src/deep/nested/path.ts")}>
+        <Link to="/files/*" params={{ "*": "docs/readme.md" }}>docs/readme.md</Link>
+        <Link to="/files/*" params={{ "*": "src/deep/nested/path.ts" }}>
           src/deep/nested/path.ts
-        </button>
+        </Link>
       </div>
     </div>
   );
@@ -296,26 +293,6 @@ export function QueryPlayground() {
       <p className="muted">
         Raw query string: <code>?{searchParams.toString() || "(empty)"}</code>
       </p>
-    </div>
-  );
-}
-
-// ─── usePrompt ────────────────────────────────────────────────────────────────
-
-export function DirtyForm() {
-  const [value, setValue] = useState("");
-  const isDirty = value.length > 0;
-
-  usePrompt("You have unsaved changes. Leave?", isDirty);
-
-  return (
-    <div className="card">
-      <h2>usePrompt</h2>
-      <p>Type something, then try navigating away — you'll be asked to confirm.</p>
-      <div className="row">
-        <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Unsaved draft…" />
-        <button onClick={() => setValue("")}>Save (clear dirty state)</button>
-      </div>
     </div>
   );
 }

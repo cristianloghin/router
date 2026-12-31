@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { RouterStore } from "./RouterContext";
+import type { RouteScope } from "./unsaved";
 
 /**
  * The path `RouterView` is currently *rendering*, which is not always the
@@ -11,6 +12,12 @@ import type { RouterStore } from "./RouterContext";
  * current path applies — a nav bar wants the URL, not the screen.
  */
 export const RenderedPathContext = createContext<string | null>(null);
+
+/**
+ * The route a component renders under, so that what it reports as unsaved is
+ * only asked about when *that* route is left. Null outside any route.
+ */
+export const RouteScopeContext = createContext<RouteScope | null>(null);
 
 export const RouterStoreContext = createContext<RouterStore | null>(null);
 

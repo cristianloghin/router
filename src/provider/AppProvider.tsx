@@ -25,6 +25,7 @@ import type {
   NavigationEvent,
   NavigationContext,
 } from "../router/types";
+import type { ConfirmLeaveProps } from "../router/unsaved";
 import type {
   WorkspaceTemplateMap,
   WorkspaceAdapter,
@@ -57,6 +58,12 @@ export interface AppConfig {
     isAuthenticated: () => boolean | Promise<boolean>;
     onCredentialAttempt?: (input: CredentialInput, workspaceId: string) => void;
   };
+  /**
+   * The dialog shown before leaving a page with unsaved changes (see
+   * `useDirty`), for routes that don't declare their own. Default: the
+   * browser's `confirm()`.
+   */
+  confirmLeave?: React.ComponentType<ConfirmLeaveProps>;
   onBeforeNavigate?: (event: NavigationEvent & { cancel: () => void }) => void;
   onNavigate?: (event: NavigationEvent) => void;
   components?: {
@@ -66,10 +73,10 @@ export interface AppConfig {
 }
 
 export interface AppProviderProps<
-  TRoutes extends RouteMap = RouteMap,
-  // Loose on purpose: schema-typed maps from defineWorkspaces carry
-  // specifically-typed components that don't satisfy the loose runtime map
-  // (function-param contravariance); defineWorkspaces enforces the shape.
+  // Loose on purpose, both maps: defineRoutes and defineWorkspaces produce
+  // specifically-typed components that don't satisfy the loose runtime maps
+  // (function-param contravariance); the define* functions enforce the shape.
+  TRoutes extends Record<string, unknown> = RouteMap,
   TWorkspaces extends Record<string, unknown> = WorkspaceTemplateMap,
   TMeta extends Record<string, unknown> = Record<string, unknown>,
 > {
@@ -134,7 +141,7 @@ function createAdapter(
 // ─── AppProvider ──────────────────────────────────────────────────────────────
 
 export function AppProvider<
-  TRoutes extends RouteMap = RouteMap,
+  TRoutes extends Record<string, unknown> = RouteMap,
   TWorkspaces extends Record<string, unknown> = WorkspaceTemplateMap,
   TMeta extends Record<string, unknown> = Record<string, unknown>,
 >({
@@ -161,7 +168,7 @@ export function AppProvider<
       workspaceBasePath,
       appBasePath,
     );
-    registryRef.current = new RouteRegistry(routes as RouteMap);
+    registryRef.current = new RouteRegistry(routes as unknown as RouteMap);
 
     busRef.current = externalBus ?? createBus();
 
@@ -215,7 +222,9 @@ export function AppProvider<
     // path's match chain outermost-first; the first false/redirect wins.
     const registry = registryRef.current;
     const manager = managerRef.current;
-    const routeMap = routes as RouteMap;
+    const routeMap = routes as unknown as RouteMap;
+    store.resolveRedirect = (path) => registry.resolveRedirect(path);
+    store.unsaved.matchChain = (path) => registry.getMatchChain(path);
     store.routeGuard = (path: string) => {
       const chain = registry.getMatchChain(path);
       const guarded = chain.flatMap((key) => {
@@ -258,9 +267,9 @@ export function AppProvider<
       return runFrom(0);
     };
 
-    // Guard the route the app was launched on (spec §2.1). This has to run
-    // here rather than in the RouterStore constructor, which completes before
-    // `routeGuard` above exists — and synchronously within this block, so the
+    // Redirect and guard the route the app was launched on (spec §2.1). This
+    // has to run here rather than in the RouterStore constructor, which
+    // completes before the two hooks above exist — and synchronously within this block, so the
     // verdict is in place before RouterView first renders and a guarded route
     // never flashes on screen ungated.
     storeRef.current.evaluateInitialRoute();
@@ -278,6 +287,8 @@ export function AppProvider<
   } else {
     delete store.onNavigate;
   }
+  store.unsaved.dialogFor = (routeKey) =>
+    registryRef.current!.findConfirmLeave(routeKey) ?? config.confirmLeave;
 
   useEffect(() => {
     // Re-attach the popstate listener: under StrictMode the mount→unmount→

@@ -117,6 +117,47 @@ describe("HistoryStack: replace", () => {
 
 // ─── clear ────────────────────────────────────────────────────────────────────
 
+describe("HistoryStack: query", () => {
+  it("records each entry's query and answers for the previous one", () => {
+    const stack = new HistoryStack();
+    stack.seed("/search", "?q=x");
+    expect(stack.peekBackSearch()).toBe("");
+    stack.push("/walls");
+    expect(stack.peekBackSearch()).toBe("?q=x");
+    stack.setSearch("?tab=2");
+    expect(stack.current).toEqual({ path: "/walls", search: "?tab=2" });
+    expect(stack.peekBackSearch()).toBe("?q=x");
+  });
+
+  it("forgets the query when the entry is relabelled", () => {
+    const stack = new HistoryStack();
+    stack.seed("/search", "?q=x");
+    stack.replace("/walls");
+    expect(stack.current).toEqual({ path: "/walls", search: "" });
+  });
+});
+
+describe("HistoryStack: moveTo with the arriving entry", () => {
+  it("keeps the record when the address bar agrees with it", () => {
+    const stack = new HistoryStack();
+    stack.seed("/", "");
+    stack.push("/search");
+    stack.push("/walls");
+    stack.moveTo(1, { path: "/search", search: "?q=late" });
+    expect(stack.current).toEqual({ path: "/search", search: "?q=late" });
+    expect(stack.peekBack()).toBe("/");
+  });
+
+  it("drops a record that describes another stretch of history", () => {
+    const stack = new HistoryStack();
+    stack.seed("/walls/7"); // reloaded here; the browser's entry was index 2
+    stack.moveTo(1, { path: "/search", search: "" });
+    expect(stack.canGoBack).toBe(true);
+    expect(stack.peekBack()).toBeUndefined();
+    expect(stack.peekBackSearch()).toBe("");
+  });
+});
+
 describe("HistoryStack: clear", () => {
   it("resets the cursor and the entries", () => {
     const stack = new HistoryStack();

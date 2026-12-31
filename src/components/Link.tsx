@@ -1,14 +1,17 @@
 import React from "react";
 import { useRouterStore } from "../router/context";
 import { useSyncExternalStore } from "react";
-import { matchPath, buildPath, pathnameOf } from "../router/matcher";
-import type { LinkParamsProp, RoutePath } from "../router/types";
+import { useLinkTarget, type LinkTarget } from "../router/links";
+import { matchPath, pathnameOf } from "../router/matcher";
+import type { LinkParamsProp, LinkSearch, RoutePath } from "../router/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface LinkToBaseProps<TPath extends string>
   extends Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
   to: TPath;
+  /** Query of the destination, typed by the target route's `query` schema. */
+  search?: LinkSearch<TPath>;
   replace?: boolean;
   state?: Record<string, unknown>;
   children: React.ReactNode;
@@ -59,8 +62,9 @@ export function Link<TPath extends RoutePath = RoutePath>(
 
   const {
     to,
-    params = {},
-    replace = false,
+    params,
+    search,
+    replace,
     state,
     children,
     className,
@@ -72,7 +76,9 @@ export function Link<TPath extends RoutePath = RoutePath>(
     onClick,
     href: _href,
     ...anchorProps
-  } = props as LinkToProps;
+    // Loose on purpose: the props are checked at the call site, against a
+    // TPath this body knows nothing about.
+  } = props as unknown as LinkToBaseProps<string> & LinkTarget;
 
   const store = useRouterStore();
 
@@ -82,12 +88,7 @@ export function Link<TPath extends RoutePath = RoutePath>(
     () => store.getSnapshot().path,
   );
 
-  // Two forms of one path. `path` is internal — it feeds matching and
-  // store.navigate(), both of which work in the base-free domain. `href` is
-  // external, because the anchor's href is a real URL: middle-click, "copy
-  // link address" and the browser's hover preview all read it directly.
-  const path = buildPath(to, params);
-  const href = store.toExternal(path);
+  const link = useLinkTarget({ to, params, search, replace, state });
 
   // Determine active state. `currentPath` is pathname-only, so a `to` carrying
   // a query ("/search?q=x") has to shed it before matching — the query is part
@@ -119,17 +120,16 @@ export function Link<TPath extends RoutePath = RoutePath>(
     // User's handler runs first; preventDefault() there opts out of router
     // navigation (mirrors native anchor semantics).
     onClick?.(e);
-    if (e.defaultPrevented) return;
-    // Pass through modifier-key clicks (new tab, etc.)
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    store.navigate(path, { replace, ...(state !== undefined ? { state } : {}) });
+    link.onClick(e);
   };
 
+  // Only the parts an anchor needs: role, focus and the emulated clicks that
+  // useLink adds for other elements are native here.
   return (
     <a
+      aria-current={link["aria-current"]}
       {...anchorProps}
-      href={href}
+      href={link.href}
       className={computedClassName}
       style={Object.keys(computedStyle).length > 0 ? computedStyle : undefined}
       onClick={handleClick}

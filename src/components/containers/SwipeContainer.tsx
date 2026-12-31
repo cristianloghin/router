@@ -27,9 +27,9 @@ export interface SwipeContainerProps {
  *   and REPLACES the URL with that workspace's URL.
  * - Settling on the root page replaces the URL with the router's current
  *   path — by construction the last non-workspace route.
- * The replace goes straight through history.replaceState: swiping is a
+ * The replace only relabels the current history entry: swiping is a
  * presentational sync, not a navigation — it must not touch the session
- * stack, fire navigation events, or trigger usePrompt.
+ * stack, fire navigation events, or ask about unsaved changes.
  *
  * Programmatic focus (workspace:focused) scrolls the track to the workspace's
  * page; a target guard suppresses scroll-handler feedback while the smooth
@@ -91,9 +91,7 @@ export function SwipeContainer({
       }
       const workspace = manager.getAll()[workspaceIndex];
       if (workspace) {
-        // getUrl() is internal (the manager builds base-free URLs); this
-        // write bypasses store.navigate(), so it must translate itself.
-        window.history.replaceState(null, "", store.toExternal(manager.getUrl(workspace.id)));
+        store.relabelEntry(manager.getUrl(workspace.id));
       }
     } else {
       // Root page: no workspace is in view any more.
@@ -105,10 +103,7 @@ export function SwipeContainer({
       // is in the address bar).
       const { path, searchParams } = store.getSnapshot();
       const search = searchParams.toString();
-      // Translate the path, then re-attach the query — toExternal takes a
-      // path, not a path+query.
-      const external = store.toExternal(path);
-      window.history.replaceState(null, "", search ? `${external}?${search}` : external);
+      store.relabelEntry(search ? `${path}?${search}` : path);
     }
 
     // Settling is view state, not navigation — no workspace:focused here.

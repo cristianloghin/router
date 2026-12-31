@@ -16,6 +16,7 @@ import { render, screen, act, waitFor } from "@testing-library/react";
 import { AppProvider } from "../provider/AppProvider";
 import { RouterView } from "../components/RouterView";
 import { defineRoutes } from "../router/RouteRegistry";
+import type { RawRouteMap } from "../router/types";
 import { defineWorkspaces } from "../workspaces/defineWorkspaces";
 import { useNavigation } from "../router/hooks";
 
@@ -126,7 +127,7 @@ function Nav() {
   return null;
 }
 
-function mountAt(path: string, routes: ReturnType<typeof defineRoutes> = wallRoutes) {
+function mountAt(path: string, routes: RawRouteMap = wallRoutes) {
   window.history.replaceState(null, "", path);
   return render(
     <AppProvider routes={routes} workspaces={emptyWorkspaces} config={{}}>

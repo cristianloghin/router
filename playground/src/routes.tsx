@@ -1,5 +1,6 @@
 import { defineRoutes } from "@mikrostack/router";
 import { authStore } from "./authStore";
+import { DraftPage } from "./drafts";
 import {
   Home,
   About,
@@ -14,7 +15,6 @@ import {
   AccessDenied,
   OriginLauncher,
   QueryPlayground,
-  DirtyForm,
   MetaPage,
   LazyPage,
   WallsShell,
@@ -27,6 +27,7 @@ import {
   CameraDetail,
   RecordingWall,
 } from "./pages";
+import { Camera, Cameras, cameraQuery, camerasQuery } from "./cameras";
 
 export const routes = defineRoutes({
   "/": { component: Home },
@@ -46,6 +47,11 @@ export const routes = defineRoutes({
   "/videowalls/:id/live": { component: LiveWall, index: LiveIndex },
   "/videowalls/:id/live/:cameraId": { component: CameraDetail },
   "/videowalls/:id/recording": { component: RecordingWall },
+
+  // Declarative navigation: typed queries, and a URL that moved
+  "/cameras": { component: Cameras, query: camerasQuery },
+  "/cameras/:id": { component: Camera, query: cameraQuery, parent: null },
+  "/monitoring/:id": { redirect: ({ id }) => ({ to: "/cameras/:id", params: { id } }) },
 
   // Wildcard
   "/files/*": { component: FileExplorer },
@@ -80,6 +86,6 @@ export const routes = defineRoutes({
   "/launcher": { component: OriginLauncher },
 
   "/query": { component: QueryPlayground },
-  "/prompt": { component: DirtyForm },
+  "/drafts/:id": { component: DraftPage },
   "/meta": { component: MetaPage },
 });

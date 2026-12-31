@@ -30,9 +30,11 @@ and delete the entry — same lifecycle as the original spec docs).
 > **Direction change (2026-12-16):** the router stops chasing React Router
 > parity and answers the same needs its own way — components report facts,
 > the route map decides where they lead. See
-> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md) (proposed, not yet
-> agreed in detail). It supersedes item 1 and folds in item 4; the other
-> items fit it as they stand.
+> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md). Phase 1 (links,
+> redirects, typed queries) shipped 2026-12-27, and with it **item 4,
+> declarative redirects**. Phase 2 (`useDirty` + `confirmLeave`) shipped
+> 2026-12-28 and replaced **item 1, `useBlocker`**. The other items fit the
+> direction as they stand.
 
 Usage inventory that drove this list (vms-frontend, RR v7):
 `useNavigate` ×18, `useParams` ×13, `useOutletContext` ×7, `useLocation` ×5,
@@ -41,53 +43,7 @@ Usage inventory that drove this list (vms-frontend, RR v7):
 
 ---
 
-## Parity gaps (adoption blockers first)
-
-### 0. Widen the `@mikrostack/chbus` peer range
-
-Not an RR parity gap, but it blocks adoption in any app that already uses
-chbus. The peer range is `^0.4.0`, which for 0.x means 0.4.x only; chbus is
-at 0.6.1 (buffered channels landed in 0.6.0). An app on chbus 0.5 or later
-gets an npm ERESOLVE on install. Run the suite against 0.6, widen the range
-(e.g. `>=0.4.0 <0.7.0`), and fix README's stale "Requires `^0.3.1`". The
-app should then pass its own bus to `AppProvider`, so workspace traffic and
-app traffic share one bus and one logger.
-
-### 1. `useBlocker` — blocker state machine for custom dialogs
-
-> **Superseded (2026-12-16)** by `useDirty` + `confirmLeave`, piece 4 of
-> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md). The need below is
-> unchanged and still blocks adoption; the predicate in the sketch is
-> covered there by "only leaving asks" (open question 9). Kept for the
-> requirements: both consumers, P2's popstate handling and its exemptions.
-
-The one hard blocker. `usePrompt` is native-`confirm()` only. vms-frontend's
-`UnsafeChangesDialog` (unsaved wall edits) needs RR's resumable model: block
-the navigation, render app-owned dialog UI, then let the user resolve it.
-`onBeforeNavigate` + `cancel()` cannot express "hold this navigation pending
-an async decision", and it is app-global config, not component-local.
-
-Proposed shape:
-
-```tsx
-const blocker = useBlocker(({ next }) => isDirty && !next.path.includes("videowalls"))
-// blocker.state: "idle" | "blocked"
-// blocker.next: target location while blocked
-// blocker.proceed(): resume the held navigation
-// blocker.reset(): discard it, stay put
-```
-
-Design notes: one active blocker per mount is fine (RR allows one globally);
-must interact sanely with guards (guards run after a blocker proceeds, not
-before it blocks) and with workspace navigation (swipe/scroll sync already
-bypasses prompts — blockers should follow the same rule).
-
-Second consumer: Planner's `EventEditor` holds an unsaved draft and already
-ships its own `ConfirmDialog` — a native `confirm()` inside an installed PWA
-reads as a defect. `usePrompt` now covers the browser's own back button
-(P2, shipped); `useBlocker` must inherit that popstate handling rather than
-re-open the hole — including the re-push-on-refusal and the two exemptions
-(workspace exit, query-only changes) documented in DEV.md.
+## Parity gaps
 
 ### 2. Parent→child data through the outlet
 
@@ -117,31 +73,6 @@ defineRoutes({
 
 const { mode } = useRouteMeta<{ mode?: WallMode }>() // merged along the matched chain, nearest wins
 ```
-
-### 4. Declarative redirects
-
-> **Folded into** piece 2 of
-> [DECLARATIVE_NAVIGATION.md](DECLARATIVE_NAVIGATION.md) (2026-12-16), same
-> shape — `redirect` takes a link value there rather than a string.
-
-No equivalent of `{ path: "/", element: <Navigate replace to="/videowalls" /> }`.
-Workarounds (guard returning a string, navigate-in-effect component) are
-noise for a common need. Proposed:
-
-```tsx
-defineRoutes({
-  "/":           { redirect: "/videowalls" },          // replace by default
-  "/monitoring/:id": { component: X, index: ... },     // unchanged
-})
-```
-
-~10 lines in the registry/matcher; `redirect` and `component` mutually
-exclusive.
-
-Second consumer: Planner needs `/` → `/day`, because the PWA's `start_url` is
-the bare base and every cold launch lands there. P1 has shipped, so the
-initial match is now an evaluated step (`evaluateInitialRoute()`) rather than
-a hole — a `redirect` entry has to be honoured there too, alongside the guard.
 
 ### Explicitly rejected (decisions, kept so they aren't relitigated)
 
@@ -399,8 +330,8 @@ BroadcastChannel traffic. Branch coverage is lowest exactly there
     channel message arrives in that tab and the reply comes back; the
     launching tab's URL never changes.
   - Back/forward: browser back and forward across routes and a workspace
-    open/close; a `usePrompt` refusal on back keeps the page and re-pushes
-    the entry; a guard runs on popstate.
+    open/close; staying on a dirty page after back keeps the page, the
+    address bar and the forward entries; a guard runs on popstate.
   - Stack: open → focus → close returns to the origin route.
 - [ ] Run it in CI after the unit tests, read-only permissions, with
       `--trace off` (turn traces on only to debug a failure).
@@ -409,19 +340,16 @@ BroadcastChannel traffic. Branch coverage is lowest exactly there
 
 ## Suggested order
 
-0. chbus peer range (0) — small; do it before the first chbus-using app
-   installs the router.
-1. Declarative navigation — settle its open questions first (the route
-   typing spike leads), and classify vms-frontend's and Planner's
-   `useNavigate` calls to validate it. Then phase 1 (links, `query`,
-   `redirect` — absorbs item 4) and phase 2 (`useDirty` + `confirmLeave` —
-   replaces item 1, and is what unblocks vms-frontend).
+1. Try phases 1 and 2 in Planner, then in vms-frontend. There, check that
+   `UnsafeChangesDialog`'s dirty state can be reported from the walls layout:
+   its predicate (`isDirty && !next.path.includes("videowalls")`) then needs
+   no equivalent. If it cannot, `useDirty` needs a way to allow a target.
 2. Named slots (A) — dissolves the walls section's worst contortion *during*
    its migration rather than porting the contortion.
 3. Route meta (3) — small; route data, like the rest of the direction.
 4. Outlet context (2) — small; decide the shape first.
 5. Declarative navigation phases 3 (exits) and 4 (conditions) — the most
-   novel parts; better after real use of phases 1–2.
+   novel parts; better after real use of phases 1 and 2.
 6. Scoped modules (B), priming (C), view transitions (D) — pay off as more
    sections adopt; none block anything.
 

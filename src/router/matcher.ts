@@ -1,3 +1,5 @@
+import { searchToString, type SearchValues } from "../utils/params";
+
 /**
  * Splits a path string into its non-leading-slash segments.
  * Preserves empty trailing segments so that trailing slash is detectable.
@@ -145,7 +147,7 @@ export function pathnameOf(to: string): string {
 // ─── buildPath ────────────────────────────────────────────────────────────────
 
 export function buildPath(pattern: string, params: Record<string, string>): string {
-  return pattern.replace(/:([a-zA-Z_][a-zA-Z0-9_]*)/g, (_, key: string) => {
+  const path = pattern.replace(/:([a-zA-Z_][a-zA-Z0-9_]*)/g, (_, key: string) => {
     const value = params[key];
     if (value === undefined) return `:${key}`;
     // Encoded so a value cannot restructure the URL it is substituted into:
@@ -154,6 +156,31 @@ export function buildPath(pattern: string, params: Record<string, string>): stri
     // useParams() still reports the original value.
     return encodeURIComponent(value);
   });
+  const rest = params["*"];
+  if (rest === undefined || !pattern.endsWith("/*")) return path;
+  // The wildcard is the one param that spans segments, so its separators are
+  // structure and only the segments between them are encoded — the mirror of
+  // how matchPath reads it.
+  return path.slice(0, -1) + rest.split("/").map(encodeURIComponent).join("/");
+}
+
+/**
+ * Builds the internal URL of a target: params substituted, `search`
+ * serialized. A `to` that already carries a query (untyped callers) keeps it,
+ * and a fragment stays last.
+ */
+export function buildTarget(target: {
+  to: string;
+  params?: Record<string, string> | undefined;
+  search?: SearchValues | undefined;
+}): string {
+  const path = buildPath(target.to, target.params ?? {});
+  const search = target.search ? searchToString(target.search) : "";
+  if (!search) return path;
+  const hashAt = path.indexOf("#");
+  const base = hashAt === -1 ? path : path.slice(0, hashAt);
+  const hash = hashAt === -1 ? "" : path.slice(hashAt);
+  return `${base}${base.includes("?") ? "&" : "?"}${search}${hash}`;
 }
 
 // ─── specificity ──────────────────────────────────────────────────────────────
